@@ -459,17 +459,30 @@ class BLACS(object):
         self.ui.actionOpen.triggered.connect(self.on_load_front_panel)
         self.ui.actionExit.triggered.connect(self.ui.close)
 
-        # Add Layout actions to the File menu before Exit action
+        # Remove actionOpen (Load front-panel) from its original position
+        self.ui.menuFile.removeAction(self.ui.actionOpen)
+
+        # Configure Save Layout and place it after Save front-panel
         from qtutils.qt.QtWidgets import QAction
-        self.actionSaveLayout = QAction("Save Layout...", self.ui)
+        self.actionSaveLayout = QAction(self.ui.actionSave.icon(), "Save Layout...", self.ui)
         self.actionSaveLayout.triggered.connect(self.on_save_layout)
-        self.ui.menuFile.insertAction(self.ui.actionExit, self.actionSaveLayout)
+        actions = self.ui.menuFile.actions()
+        idx = actions.index(self.ui.actionSave)
+        self.ui.menuFile.insertAction(actions[idx+1], self.actionSaveLayout)
 
-        self.actionLoadLayout = QAction("Load Layout...", self.ui)
+        # Get the folder open icon from actionOpen
+        folder_icon = self.ui.actionOpen.icon()
+
+        # Insert Load actions before Preferences
+        self.ui.menuFile.insertAction(self.ui.actionOpenPreferences, self.ui.actionOpen)
+
+        self.actionLoadLayout = QAction(folder_icon, "Load Layout...", self.ui)
         self.actionLoadLayout.triggered.connect(self.on_load_layout)
-        self.ui.menuFile.insertAction(self.ui.actionExit, self.actionLoadLayout)
+        self.ui.menuFile.insertAction(self.ui.actionOpenPreferences, self.actionLoadLayout)
 
-        self.ui.menuFile.insertSeparator(self.ui.actionExit)
+        self.actionLoadAll = QAction(folder_icon, "Load all...", self.ui)
+        self.actionLoadAll.triggered.connect(self.on_load_all)
+        self.ui.menuFile.insertAction(self.ui.actionOpenPreferences, self.actionLoadAll)
 
         # Add hidden easter egg button to a random tab:
         logger.info('hiding easter eggs')
@@ -596,6 +609,66 @@ class BLACS(object):
             finally:
                 dialog.deleteLater()
 
+    def on_load_all(self, *args, **kwargs):
+        # get the file:
+        # create file chooser dialog
+        dialog = QFileDialog(None, "Select file to load (everything)", self.exp_config.get('paths','experiment_shot_storage'), "HDF5 files (*.h5 *.hdf5)")
+        dialog.setViewMode(QFileDialog.Detail)
+        dialog.setFileMode(QFileDialog.ExistingFile)
+        if dialog.exec():
+            selected_files = dialog.selectedFiles()
+            filepath = str(selected_files[0])
+            if filepath.endswith('.h5') or filepath.endswith('.hdf5'):
+                try:
+                    message = QMessageBox()
+                    message.setText("""Warning: This will modify front panel values, window layout, queue, and analysis settings.
+                    \nNote: Channels that are locked will not be updated.\n\nDo you wish to continue?""")
+                    message.setIcon(QMessageBox.Warning)
+                    message.setWindowTitle("BLACS")
+                    message.setStandardButtons(QMessageBox.Yes|QMessageBox.No)
+
+                    if message.exec() == QMessageBox.Yes:
+                        front_panel_settings = FrontPanelSettings(filepath, self.connection_table)
+                        settings,question,error,tab_data = front_panel_settings.restore()
+
+                        # Restore window data
+                        self.restore_window(tab_data)
+                        self.order_tabs(tab_data)
+                        self.update_all_tab_settings(settings,tab_data)
+
+                        # restore queue data
+                        if 'queue_data' not in tab_data['BLACS settings']:
+                            tab_data['BLACS settings']['queue_data'] = {}
+                        else:
+                            try:
+                                tab_data['BLACS settings']['queue_data'] = eval(tab_data['BLACS settings']['queue_data'])
+                            except NameError:
+                                tab_data['BLACS settings']['queue_data'] = {}
+                        self.queue.restore_save_data(tab_data['BLACS settings']['queue_data'])
+                        # restore analysis data
+                        if 'analysis_data' not in tab_data['BLACS settings']:
+                            tab_data['BLACS settings']['analysis_data'] = {}
+                        else:
+                            tab_data['BLACS settings']['analysis_data'] = eval(tab_data['BLACS settings']['analysis_data'])
+                        self.analysis_submission.restore_save_data(tab_data['BLACS settings']["analysis_data"])
+                except Exception as e:
+                    logger.exception("Unable to load all settings in %s."%(filepath))
+                    message = QMessageBox()
+                    message.setText("Unable to load all settings. The error encountered is printed below.\n\n%s"%str(e))
+                    message.setIcon(QMessageBox.Information)
+                    message.setWindowTitle("BLACS")
+                    message.exec()
+                finally:
+                    dialog.deleteLater()
+            else:
+                dialog.deleteLater()
+                message = QMessageBox()
+                message.setText("You did not select a file ending with .h5 or .hdf5. Please try again")
+                message.setIcon(QMessageBox.Information)
+                message.setWindowTitle("BLACS")
+                message.exec()
+                QTimer.singleShot(10,self.on_load_all)
+
     def update_all_tab_settings(self,settings,tab_data):
         for tab_name,tab in self.tablist.items():
             self.settings_dict[tab_name]["front_panel_settings"] = settings[tab_name] if tab_name in settings else {}
@@ -642,27 +715,7 @@ class BLACS(object):
                         settings,question,error,tab_data = front_panel_settings.restore()
                         #TODO: handle question/error
 
-                        # Restore window data
-                        self.restore_window(tab_data)
-                        self.order_tabs(tab_data)
                         self.update_all_tab_settings(settings,tab_data)
-
-                        # restore queue data
-                        if 'queue_data' not in tab_data['BLACS settings']:
-                            tab_data['BLACS settings']['queue_data'] = {}
-                        else:
-                            # quick fix for qt objects not loading that were saved before qtutil 2 changes
-                            try:
-                                tab_data['BLACS settings']['queue_data'] = eval(tab_data['BLACS settings']['queue_data'])
-                            except NameError:
-                                tab_data['BLACS settings']['queue_data'] = {}
-                        self.queue.restore_save_data(tab_data['BLACS settings']['queue_data'])
-                        # restore analysis data
-                        if 'analysis_data' not in tab_data['BLACS settings']:
-                            tab_data['BLACS settings']['analysis_data'] = {}
-                        else:
-                            tab_data['BLACS settings']['analysis_data'] = eval(tab_data['BLACS settings']['analysis_data'])
-                        self.analysis_submission.restore_save_data(tab_data['BLACS settings']["analysis_data"])
                 except Exception as e:
                     logger.exception("Unable to load the front panel in %s."%(filepath))
                     message = QMessageBox()
