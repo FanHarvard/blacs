@@ -428,7 +428,8 @@ class Tab(object):
         self._tab_icon and self._tab_text_colour respectively"""
         if self._ui.parentWidget() is None:
             return
-        self.notebook = self._ui.parentWidget().parentWidget()
+        if not getattr(self.notebook, 'is_dock_manager', False):
+            self.notebook = self._ui.parentWidget().parentWidget()
         if self.notebook is not None:
             currentpage = self.notebook.indexOf(self._ui)
             if currentpage == -1:
@@ -613,7 +614,8 @@ class Tab(object):
         # queue telling it to quit:
         if self._mainloop_thread.is_alive():
             self.event_queue.put(MODE_MANUAL|MODE_BUFFERED|MODE_TRANSITION_TO_BUFFERED|MODE_TRANSITION_TO_MANUAL,True,False,['_quit',None],priority=-1)
-        self.notebook = self._ui.parentWidget().parentWidget()
+        if not getattr(self.notebook, 'is_dock_manager', False):
+            self.notebook = self._ui.parentWidget().parentWidget()
         currentpage = None
         if self.notebook:
             #currentpage = self.notebook.get_current_page()
@@ -711,7 +713,8 @@ class Tab(object):
         
         # The init method is going to place this device tab at the end of the notebook specified
         # Let's remove it from there, and place it the poition it used to be!
-        self.notebook = self._ui.parentWidget().parentWidget()
+        if not getattr(self.notebook, 'is_dock_manager', False):
+            self.notebook = self._ui.parentWidget().parentWidget()
         self.notebook.removeTab(self.notebook.indexOf(self._ui))
         self.notebook.insertTab(currentpage,self._ui,self.device_name)
         self.notebook.setCurrentWidget(self._ui)
@@ -977,7 +980,8 @@ class PluginTab(object):
         self._tab_icon and self._tab_text_colour respectively"""
         if self._ui.parentWidget() is None:
             return
-        self.notebook = self._ui.parentWidget().parentWidget()
+        if not getattr(self.notebook, 'is_dock_manager', False):
+            self.notebook = self._ui.parentWidget().parentWidget()
         if self.notebook is not None:
             currentpage = self.notebook.indexOf(self._ui)
             if currentpage == -1:
@@ -995,7 +999,8 @@ class PluginTab(object):
         return self._layout
 
     def close_tab(self, **kwargs):
-        self.notebook = self._ui.parentWidget().parentWidget()
+        if not getattr(self.notebook, 'is_dock_manager', False):
+            self.notebook = self._ui.parentWidget().parentWidget()
         currentpage = None
         if self.notebook:
             #currentpage = self.notebook.get_current_page()

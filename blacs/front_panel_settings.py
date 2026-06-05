@@ -245,6 +245,7 @@ class FrontPanelSettings(object):
                                        "frame_width":abs(self.window.frameGeometry().width()-self.window.normalGeometry().width()),
                                        "_analysis":self.blacs.analysis_submission.get_save_data(),
                                        "_queue":self.blacs.queue.get_save_data(),
+                                       "dock_state":self.window.saveState().toHex().data().decode('utf-8'),
                                       }
         # Pane positions
         for name,pane in self.panes.items():
@@ -402,6 +403,8 @@ class FrontPanelSettings(object):
         dataset.attrs['analysis_data'] = repr(window_data["_main_window"]["_analysis"])
         if save_queue_data:
             dataset.attrs['queue_data'] = repr(window_data["_main_window"]["_queue"])
+        if "dock_state" in window_data["_main_window"]:
+            dataset.attrs["dock_state"] = window_data["_main_window"]["dock_state"]
         for pane_name,pane_position in window_data.items():
             if pane_name != "_main_window":
                 dataset.attrs[pane_name] = pane_position

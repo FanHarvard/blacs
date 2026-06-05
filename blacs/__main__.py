@@ -96,7 +96,7 @@ logger.info(f'BLACS version: {blacs.__version__}')
 # Connection Table Code
 from labscript_utils.connections import ConnectionTable
 #Draggable Tab Widget Code
-from labscript_utils.qtwidgets.dragdroptab import DragDropTabWidget
+from blacs.dock_manager import DockManager
 # Lab config code
 from labscript_utils.labconfig import LabConfig
 from labscript_profile import hostname
@@ -248,8 +248,18 @@ class BLACS(object):
         self.connection_table_labscript = self.exp_config.get('paths','connection_table_py')
 
         # Setup the UI
-        self.ui.main_splitter.setStretchFactor(0,0)
-        self.ui.main_splitter.setStretchFactor(1,1)
+        # Configure docking options on QMainWindow
+        self.ui.setDockNestingEnabled(True)
+        dock_options = QMainWindow.AnimatedDocks | QMainWindow.AllowNestedDocks | QMainWindow.AllowTabbedDocks
+        if hasattr(QMainWindow, 'GroupedDragging'):
+            dock_options |= QMainWindow.GroupedDragging
+        self.ui.setDockOptions(dock_options)
+
+        # Reparent the queue widget to bypass splitters
+        queue_widget = self.ui.verticalLayoutWidget_2
+        self.ui.verticalLayout_12.addWidget(queue_widget)
+        self.ui.main_splitter.setParent(None)
+        self.ui.main_splitter.deleteLater()
 
         self.tablist = {}
         self.panes = {}
@@ -259,12 +269,6 @@ class BLACS(object):
         # Find which devices are connected to BLACS, and what their labscript class names are:
         logger.info('finding connected devices in connection table')
         self.attached_devices = self.connection_table.get_attached_devices()
-
-        # Store the panes in a dictionary for easy access
-        self.panes['tab_top_vertical_splitter'] = self.ui.tab_top_vertical_splitter
-        self.panes['tab_bottom_vertical_splitter'] = self.ui.tab_bottom_vertical_splitter
-        self.panes['tab_horizontal_splitter'] = self.ui.tab_horizontal_splitter
-        self.panes['main_splitter'] = self.ui.main_splitter
 
         # Get settings to restore
         logger.info('Loading front panel settings')
@@ -278,12 +282,10 @@ class BLACS(object):
         self.restore_window(tab_data)
 
         splash.update_text('creating device tabs...')
-        # Create the notebooks
-        logger.info('Creating tab widgets')
-        for i in range(4):
-            self.tab_widgets[i] = DragDropTabWidget(self.tab_widget_ids)
-            self.tab_widgets[i].setElideMode(Qt.ElideRight)
-            getattr(self.ui,'tab_container_%d'%i).addWidget(self.tab_widgets[i])
+        # Create the DockManager and compatibility mapping
+        logger.info('Creating DockManager')
+        self.dock_manager = DockManager(self.ui)
+        self.tab_widgets = {0: self.dock_manager, 1: self.dock_manager, 2: self.dock_manager, 3: self.dock_manager}
 
         logger.info('Instantiating devices')
         self.failed_device_settings = {}
@@ -457,6 +459,13 @@ class BLACS(object):
         self.ui.actionOpen.triggered.connect(self.on_load_front_panel)
         self.ui.actionExit.triggered.connect(self.ui.close)
 
+        # Create Layout Menu
+        self.layout_menu = self.ui.menubar.addMenu("Layout")
+        self.actionSaveLayout = self.layout_menu.addAction("Save Layout...")
+        self.actionSaveLayout.triggered.connect(self.on_save_layout)
+        self.actionLoadLayout = self.layout_menu.addAction("Load Layout...")
+        self.actionLoadLayout.triggered.connect(self.on_load_layout)
+
         # Add hidden easter egg button to a random tab:
         logger.info('hiding easter eggs')
         import random
@@ -514,38 +523,73 @@ class BLACS(object):
             logger.exception("Unable to load window and notebook defaults. Exception:"+str(e))
 
     def order_tabs(self,tab_data):
-        # Move the tabs to the correct notebook
-        for tab_name in self.tablist.keys():
-            notebook_num = 0
-            if tab_name in tab_data:
-                notebook_num = int(tab_data[tab_name]["notebook"])
-                if notebook_num not in self.tab_widgets:
-                    notebook_num = 0
+        # If we have a saved dock state in BLACS settings, restore it
+        if 'BLACS settings' in tab_data and 'dock_state' in tab_data['BLACS settings']:
+            from qtutils.qt.QtCore import QByteArray
+            dock_state_hex = tab_data['BLACS settings']['dock_state']
+            if isinstance(dock_state_hex, bytes):
+                dock_state_hex = dock_state_hex.decode('utf-8')
+            self.ui.restoreState(QByteArray.fromHex(dock_state_hex.encode('utf-8')))
+        else:
+            # Fallback to tabifying all docks together (like the original single notebook)
+            self.dock_manager.tabify_all_docks()
 
-            #Find the notebook the tab is in, and remove it:
-            for notebook in self.tab_widgets.values():
-                tab_index = notebook.indexOf(self.tablist[tab_name]._ui)
-                if tab_index != -1:
-                    tab_text = notebook.tabText(tab_index)
-                    notebook.removeTab(tab_index)
-                    self.tab_widgets[notebook_num].addTab(self.tablist[tab_name]._ui,tab_text)
-                    break
+    def on_save_layout(self, *args, **kwargs):
+        from qtutils.qt.QtWidgets import QFileDialog, QMessageBox
+        import json
+        
+        dialog = QFileDialog(None, "Save Layout", self.exp_config.get('paths','experiment_shot_storage'), "JSON files (*.json)")
+        dialog.setViewMode(QFileDialog.Detail)
+        dialog.setAcceptMode(QFileDialog.AcceptSave)
+        if dialog.exec():
+            filepath = dialog.selectedFiles()[0]
+            if not filepath.endswith('.json'):
+                filepath += '.json'
+            
+            layout_data = {
+                "dock_state": self.ui.saveState().toHex().data().decode('utf-8'),
+                "geometry": self.ui.saveGeometry().toHex().data().decode('utf-8')
+            }
+            try:
+                with open(filepath, 'w') as f:
+                    json.dump(layout_data, f, indent=4)
+            except Exception as e:
+                logger.exception("Failed to save layout to %s" % filepath)
+                message = QMessageBox()
+                message.setText("Unable to save layout. The error encountered is:\n\n%s" % str(e))
+                message.setIcon(QMessageBox.Warning)
+                message.setWindowTitle("BLACS")
+                message.exec()
+            finally:
+                dialog.deleteLater()
 
-        splash.update_text('restoring tab positions...')
-        # # Now that all the pages are created, reorder them!
-        for tab_name in self.tablist.keys():
-            if tab_name in tab_data:
-                notebook_num = int(tab_data[tab_name]["notebook"])
-                if notebook_num in self.tab_widgets:
-                    self.tab_widgets[notebook_num].tab_bar.moveTab(self.tab_widgets[notebook_num].indexOf(self.tablist[tab_name]._ui),int(tab_data[tab_name]["page"]))
-
-        # # Now that they are in the correct order, set the correct one visible
-        for tab_name, data in tab_data.items():
-            if tab_name == 'BLACS settings':
-                continue
-            # if the notebook still exists and we are on the entry that is visible
-            if bool(data["visible"]) and int(data["notebook"]) in self.tab_widgets:
-                self.tab_widgets[int(data["notebook"])].tab_bar.setCurrentIndex(int(data["page"]))
+    def on_load_layout(self, *args, **kwargs):
+        from qtutils.qt.QtWidgets import QFileDialog, QMessageBox
+        from qtutils.qt.QtCore import QByteArray
+        import json
+        
+        dialog = QFileDialog(None, "Load Layout", self.exp_config.get('paths','experiment_shot_storage'), "JSON files (*.json)")
+        dialog.setViewMode(QFileDialog.Detail)
+        dialog.setFileMode(QFileDialog.ExistingFile)
+        if dialog.exec():
+            filepath = dialog.selectedFiles()[0]
+            try:
+                with open(filepath, 'r') as f:
+                    layout_data = json.load(f)
+                
+                if "geometry" in layout_data:
+                    self.ui.restoreGeometry(QByteArray.fromHex(layout_data["geometry"].encode('utf-8')))
+                if "dock_state" in layout_data:
+                    self.ui.restoreState(QByteArray.fromHex(layout_data["dock_state"].encode('utf-8')))
+            except Exception as e:
+                logger.exception("Failed to load layout from %s" % filepath)
+                message = QMessageBox()
+                message.setText("Unable to load layout. The error encountered is:\n\n%s" % str(e))
+                message.setIcon(QMessageBox.Warning)
+                message.setWindowTitle("BLACS")
+                message.exec()
+            finally:
+                dialog.deleteLater()
 
     def update_all_tab_settings(self,settings,tab_data):
         for tab_name,tab in self.tablist.items():
