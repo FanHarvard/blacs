@@ -459,12 +459,17 @@ class BLACS(object):
         self.ui.actionOpen.triggered.connect(self.on_load_front_panel)
         self.ui.actionExit.triggered.connect(self.ui.close)
 
-        # Create Layout Menu
-        self.layout_menu = self.ui.menubar.addMenu("Layout")
-        self.actionSaveLayout = self.layout_menu.addAction("Save Layout...")
+        # Add Layout actions to the File menu before Exit action
+        from qtutils.qt.QtWidgets import QAction
+        self.actionSaveLayout = QAction("Save Layout...", self.ui)
         self.actionSaveLayout.triggered.connect(self.on_save_layout)
-        self.actionLoadLayout = self.layout_menu.addAction("Load Layout...")
+        self.ui.menuFile.insertAction(self.ui.actionExit, self.actionSaveLayout)
+
+        self.actionLoadLayout = QAction("Load Layout...", self.ui)
         self.actionLoadLayout.triggered.connect(self.on_load_layout)
+        self.ui.menuFile.insertAction(self.ui.actionExit, self.actionLoadLayout)
+
+        self.ui.menuFile.insertSeparator(self.ui.actionExit)
 
         # Add hidden easter egg button to a random tab:
         logger.info('hiding easter eggs')
@@ -849,6 +854,14 @@ if __name__ == '__main__':
     if qapplication is None:
         qapplication = QApplication(sys.argv)
     qapplication.setAttribute(Qt.AA_DontShowIconsInMenus, False)
+
+    # Adjust default font size to be readable and match menu bar
+    font = qapplication.font()
+    if font.pointSize() > 0 and font.pointSize() < 10:
+        font.setPointSize(10)
+    elif font.pixelSize() > 0 and font.pixelSize() < 13:
+        font.setPixelSize(13)
+    qapplication.setFont(font)
     logger.info('QApplication instantiated')
     app = BLACS(qapplication)
 
