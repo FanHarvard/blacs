@@ -459,30 +459,52 @@ class BLACS(object):
         self.ui.actionOpen.triggered.connect(self.on_load_front_panel)
         self.ui.actionExit.triggered.connect(self.ui.close)
 
-        # Remove actionOpen (Load front-panel) from its original position
-        self.ui.menuFile.removeAction(self.ui.actionOpen)
-
-        # Configure Save Layout and place it after Save front-panel
+        # Rebuild the File menu from scratch for clean layout
+        self.ui.menuFile.clear()
+        
+        # Add to queue
+        self.ui.menuFile.addAction(self.ui.actionAdd_to_queue)
+        self.ui.menuFile.addSeparator()
+        
+        # Save group
+        self.ui.actionSave.setText("Save front-panel")
+        self.ui.menuFile.addAction(self.ui.actionSave)
+        
         from qtutils.qt.QtWidgets import QAction
-        self.actionSaveLayout = QAction(self.ui.actionSave.icon(), "Save Layout...", self.ui)
+        save_icon = self.ui.actionSave.icon()
+        
+        self.actionSaveLayout = QAction(save_icon, "Save Layout...", self.ui)
         self.actionSaveLayout.triggered.connect(self.on_save_layout)
-        actions = self.ui.menuFile.actions()
-        idx = actions.index(self.ui.actionSave)
-        self.ui.menuFile.insertAction(actions[idx+1], self.actionSaveLayout)
-
-        # Get the folder open icon from actionOpen
+        self.ui.menuFile.addAction(self.actionSaveLayout)
+        
+        self.actionSaveAll = QAction(save_icon, "Save all...", self.ui)
+        self.actionSaveAll.triggered.connect(self.on_save_all)
+        self.ui.menuFile.addAction(self.actionSaveAll)
+        
+        self.ui.menuFile.addSeparator()
+        
+        # Load group
+        self.ui.actionOpen.setText("Load front-panel")
+        self.ui.menuFile.addAction(self.ui.actionOpen)
+        
         folder_icon = self.ui.actionOpen.icon()
-
-        # Insert Load actions before Preferences
-        self.ui.menuFile.insertAction(self.ui.actionOpenPreferences, self.ui.actionOpen)
-
+        
         self.actionLoadLayout = QAction(folder_icon, "Load Layout...", self.ui)
         self.actionLoadLayout.triggered.connect(self.on_load_layout)
-        self.ui.menuFile.insertAction(self.ui.actionOpenPreferences, self.actionLoadLayout)
-
+        self.ui.menuFile.addAction(self.actionLoadLayout)
+        
         self.actionLoadAll = QAction(folder_icon, "Load all...", self.ui)
         self.actionLoadAll.triggered.connect(self.on_load_all)
-        self.ui.menuFile.insertAction(self.ui.actionOpenPreferences, self.actionLoadAll)
+        self.ui.menuFile.addAction(self.actionLoadAll)
+        
+        self.ui.menuFile.addSeparator()
+        
+        # Preferences
+        self.ui.menuFile.addAction(self.ui.actionOpenPreferences)
+        self.ui.menuFile.addSeparator()
+        
+        # Exit
+        self.ui.menuFile.addAction(self.ui.actionExit)
 
         # Add hidden easter egg button to a random tab:
         logger.info('hiding easter eggs')
@@ -507,35 +529,23 @@ class BLACS(object):
     def restore_window(self,tab_data):
         # read out position settings:
         try:
-            # There are some dodgy hacks going on here to try and restore the window position correctly
-            # Unfortunately Qt has two ways of measuring teh window position, one with the frame/titlebar
-            # and one without. If you use the one that measures including the titlebar, you don't
-            # know what the window size was when the window was UNmaximized.
-            #
-            # Anyway, no idea if this works cross platform (tested on windows 8)
-            # Feel free to rewrite this, along with the code in front_panel_settings.py
-            # which stores the values
-            #
-            # Actually this is a waste of time because if you close when maximized, reoopen and then
-            # de-maximize, the window moves to a random position (not the position it was at before maximizing)
-            # so bleh!
-            self.ui.move(
-                tab_data['BLACS settings']["window_xpos"]
-                - tab_data['BLACS settings']['window_frame_width'] // 2,
-                tab_data['BLACS settings']["window_ypos"]
-                - tab_data['BLACS settings']['window_frame_height']
-                + tab_data['BLACS settings']['window_frame_width'] // 2,
-            )
-            self.ui.resize(
-                tab_data['BLACS settings']["window_width"],
-                tab_data['BLACS settings']["window_height"],
-            )
+            settings = tab_data.get('BLACS settings', {})
+            if all(k in settings for k in ["window_xpos", "window_ypos", "window_frame_width", "window_frame_height", "window_width", "window_height"]):
+                self.ui.move(
+                    settings["window_xpos"] - settings['window_frame_width'] // 2,
+                    settings["window_ypos"] - settings['window_frame_height'] + settings['window_frame_width'] // 2,
+                )
+                self.ui.resize(
+                    settings["window_width"],
+                    settings["window_height"],
+                )
 
-            if 'window_maximized' in tab_data['BLACS settings'] and tab_data['BLACS settings']['window_maximized']:
+            if 'window_maximized' in settings and settings['window_maximized']:
                 self.ui.showMaximized()
 
             for pane_name,pane in self.panes.items():
-                pane.setSizes(tab_data['BLACS settings'][pane_name])
+                if pane_name in settings:
+                    pane.setSizes(settings[pane_name])
 
         except Exception as e:
             logger.exception("Unable to load window and notebook defaults. Exception:"+str(e))
@@ -812,7 +822,7 @@ class BLACS(object):
         data = self.front_panel_settings.get_save_data()
 
         # Open save As dialog
-        dialog = QFileDialog(None,"Save BLACS state", self.exp_config.get('paths','experiment_shot_storage'), "HDF5 files (*.h5)")
+        dialog = QFileDialog(None,"Save BLACS state (values only)", self.exp_config.get('paths','experiment_shot_storage'), "HDF5 files (*.h5)")
         try:
             dialog.setViewMode(QFileDialog.Detail)
             dialog.setFileMode(QFileDialog.AnyFile)
@@ -822,7 +832,27 @@ class BLACS(object):
                 current_file = str(dialog.selectedFiles()[0])
                 if not current_file.endswith('.h5'):
                     current_file += '.h5'
-                self.front_panel_settings.save_front_panel_to_h5(current_file,data[0],data[1],data[2],data[3])
+                self.front_panel_settings.save_front_panel_to_h5(current_file,data[0],data[1],data[2],data[3],save_layout=False)
+        except Exception:
+            raise
+        finally:
+            dialog.deleteLater()
+
+    def on_save_all(self,*args,**kwargs):
+        data = self.front_panel_settings.get_save_data()
+
+        # Open save As dialog
+        dialog = QFileDialog(None,"Save BLACS state (everything)", self.exp_config.get('paths','experiment_shot_storage'), "HDF5 files (*.h5)")
+        try:
+            dialog.setViewMode(QFileDialog.Detail)
+            dialog.setFileMode(QFileDialog.AnyFile)
+            dialog.setAcceptMode(QFileDialog.AcceptSave)
+
+            if dialog.exec():
+                current_file = str(dialog.selectedFiles()[0])
+                if not current_file.endswith('.h5'):
+                    current_file += '.h5'
+                self.front_panel_settings.save_front_panel_to_h5(current_file,data[0],data[1],data[2],data[3],save_layout=True)
         except Exception:
             raise
         finally:

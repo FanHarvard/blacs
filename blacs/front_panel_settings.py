@@ -254,7 +254,7 @@ class FrontPanelSettings(object):
         return tab_data,notebook_data,window_data,plugin_data
 
     @inmain_decorator(wait_for_return=True)
-    def save_front_panel_to_h5(self,current_file,states,tab_positions,window_data,plugin_data,silent = {}, force_new_conn_table = False):
+    def save_front_panel_to_h5(self,current_file,states,tab_positions,window_data,plugin_data,silent = {}, force_new_conn_table = False, save_layout = True):
         # Save the front panel!
 
         # Does the file exist?
@@ -305,7 +305,7 @@ class FrontPanelSettings(object):
                         if overwrite:
                             # Delete Front panel group, save new front panel
                             del hdf5_file['/front_panel']
-                            self.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table)
+                            self.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table,save_layout=save_layout)
                         else:
                             if not silent:
                                 message = QMessageBox()
@@ -318,7 +318,7 @@ class FrontPanelSettings(object):
                             return
                     else:
                         # Save Front Panel in here
-                        self.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table)
+                        self.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table,save_layout=save_layout)
             else:
                 # Create Error dialog (invalid connection table)
                 if not silent:
@@ -333,10 +333,10 @@ class FrontPanelSettings(object):
         else:
             with h5py.File(current_file,'w') as hdf5_file:
                 # save connection table, save front panel
-                self.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table=True)
+                self.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table=True,save_layout=save_layout)
 
     @inmain_decorator(wait_for_return=True)
-    def store_front_panel_in_h5(self, hdf5_file,tab_data,notebook_data,window_data,plugin_data,save_conn_table=False,save_queue_data=True):
+    def store_front_panel_in_h5(self, hdf5_file,tab_data,notebook_data,window_data,plugin_data,save_conn_table=False,save_queue_data=True,save_layout=True):
         if save_conn_table:
             if 'connection table' in hdf5_file:
                 del hdf5_file['connection table']
@@ -387,27 +387,31 @@ class FrontPanelSettings(object):
         i = 0
         tab_data = numpy.empty(len(notebook_data),dtype=[('tab_name','a256'),('notebook','a2'),('page',int),('visible',bool),('data','a'+str(max_od_length))])
         for device_name,data in notebook_data.items():
-            tab_data[i] = (device_name,data["notebook"],data["page"],data["visible"],other_data_list[i])
+            if save_layout:
+                tab_data[i] = (device_name,data["notebook"],data["page"],data["visible"],other_data_list[i])
+            else:
+                tab_data[i] = (device_name,b'',0,True,other_data_list[i])
             i += 1
 
         # Save BLACS Main GUI Info
         dataset = data_group.create_dataset("_notebook_data",data=tab_data)
-        dataset.attrs["window_width"] = window_data["_main_window"]["width"]
-        dataset.attrs["window_height"] = window_data["_main_window"]["height"]
-        dataset.attrs["window_xpos"] = window_data["_main_window"]["xpos"]
-        dataset.attrs["window_ypos"] = window_data["_main_window"]["ypos"]
-        dataset.attrs["window_maximized"] = window_data["_main_window"]["maximized"]
-        dataset.attrs["window_frame_height"] = window_data["_main_window"]["frame_height"]
-        dataset.attrs["window_frame_width"] = window_data["_main_window"]["frame_width"]
+        if save_layout:
+            dataset.attrs["window_width"] = window_data["_main_window"]["width"]
+            dataset.attrs["window_height"] = window_data["_main_window"]["height"]
+            dataset.attrs["window_xpos"] = window_data["_main_window"]["xpos"]
+            dataset.attrs["window_ypos"] = window_data["_main_window"]["ypos"]
+            dataset.attrs["window_maximized"] = window_data["_main_window"]["maximized"]
+            dataset.attrs["window_frame_height"] = window_data["_main_window"]["frame_height"]
+            dataset.attrs["window_frame_width"] = window_data["_main_window"]["frame_width"]
+            if "dock_state" in window_data["_main_window"]:
+                dataset.attrs["dock_state"] = window_data["_main_window"]["dock_state"]
+            for pane_name,pane_position in window_data.items():
+                if pane_name != "_main_window":
+                    dataset.attrs[pane_name] = pane_position
         dataset.attrs['plugin_data'] = repr(plugin_data)
         dataset.attrs['analysis_data'] = repr(window_data["_main_window"]["_analysis"])
         if save_queue_data:
             dataset.attrs['queue_data'] = repr(window_data["_main_window"]["_queue"])
-        if "dock_state" in window_data["_main_window"]:
-            dataset.attrs["dock_state"] = window_data["_main_window"]["dock_state"]
-        for pane_name,pane_position in window_data.items():
-            if pane_name != "_main_window":
-                dataset.attrs[pane_name] = pane_position
 
         # Save analysis server settings:
         #dataset = data_group.create_group("analysis_server")
