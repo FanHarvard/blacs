@@ -453,6 +453,33 @@ class BLACS(object):
                 except Exception:
                     logger.exception('Plugin \'%s\' error. Plugin may not be functional.'%module_name)
 
+        # Add "Tabs" menu to the menubar to show/hide dockable BLACS tabs
+        from qtutils.qt.QtWidgets import QMenu
+        tabs_menu = QMenu("Tabs", self.ui)
+        for tab_name, tab in self.tablist.items():
+            dock = self.dock_manager.indexOf(tab._ui)
+            if dock is not None:
+                tabs_menu.addAction(dock.toggleViewAction())
+        
+        # Insert "Tabs" to the right of "Connection Table"
+        connection_table_action = None
+        for action in self.ui.menubar.actions():
+            if "Connection Table" in action.text():
+                connection_table_action = action
+                break
+        
+        actions = self.ui.menubar.actions()
+        next_action = None
+        if connection_table_action in actions:
+            idx = actions.index(connection_table_action)
+            if idx + 1 < len(actions):
+                next_action = actions[idx + 1]
+        
+        if next_action is not None:
+            self.ui.menubar.insertMenu(next_action, tabs_menu)
+        else:
+            self.ui.menubar.addMenu(tabs_menu)
+
         # Connect menu actions
         self.ui.actionOpenPreferences.triggered.connect(self.on_open_preferences)
         self.ui.actionSave.triggered.connect(self.on_save_front_panel)
