@@ -287,6 +287,14 @@ class BLACS(object):
         self.dock_manager = DockManager(self.ui)
         self.tab_widgets = {0: self.dock_manager, 1: self.dock_manager, 2: self.dock_manager, 3: self.dock_manager}
 
+        # Style QTabBar tabs to have comfortable padding and spacing
+        self.ui.setStyleSheet(self.ui.styleSheet() + "\n" + """
+            QTabBar::tab {
+                padding: 6px 12px;
+                margin-right: 2px;
+            }
+        """)
+
         logger.info('Instantiating devices')
         self.failed_device_settings = {}
         for device_name, labscript_device_class_name in list(self.attached_devices.items()):
