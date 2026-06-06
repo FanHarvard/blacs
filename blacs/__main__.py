@@ -287,11 +287,16 @@ class BLACS(object):
         self.dock_manager = DockManager(self.ui)
         self.tab_widgets = {0: self.dock_manager, 1: self.dock_manager, 2: self.dock_manager, 3: self.dock_manager}
 
-        # Style QTabBar tabs to have comfortable padding and spacing
+        # Style QTabBar tabs and QMainWindow dock separators to have comfortable spacing
         self.ui.setStyleSheet(self.ui.styleSheet() + "\n" + """
             QTabBar::tab {
                 padding: 6px 12px;
                 margin-right: 2px;
+            }
+            QMainWindow::separator {
+                background: transparent;
+                width: 8px;
+                height: 8px;
             }
         """)
 
