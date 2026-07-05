@@ -547,7 +547,7 @@ class BLACS(object):
         from qtutils.qt.QtWidgets import QAction
         save_icon = self.ui.actionSave.icon()
         
-        self.actionSaveLayout = QAction(save_icon, "Save Layout...", self.ui)
+        self.actionSaveLayout = QAction(save_icon, "Save layout...", self.ui)
         self.actionSaveLayout.triggered.connect(self.on_save_layout)
         self.ui.menuFile.addAction(self.actionSaveLayout)
         
@@ -563,7 +563,7 @@ class BLACS(object):
         
         folder_icon = self.ui.actionOpen.icon()
         
-        self.actionLoadLayout = QAction(folder_icon, "Load Layout...", self.ui)
+        self.actionLoadLayout = QAction(folder_icon, "Load layout...", self.ui)
         self.actionLoadLayout.triggered.connect(self.on_load_layout)
         self.ui.menuFile.addAction(self.actionLoadLayout)
         
@@ -577,6 +577,12 @@ class BLACS(object):
         self.ui.menuFile.addAction(self.ui.actionOpenPreferences)
         self.ui.menuFile.addSeparator()
         
+        # Restart
+        self.actionRestart = QAction(QIcon(':/qtutils/fugue/arrow-circle'), "Restart", self.ui)
+        self.actionRestart.triggered.connect(self.on_restart)
+        self.ui.menuFile.addAction(self.actionRestart)
+        self.ui.menuFile.addSeparator()
+
         # Exit
         self.ui.menuFile.addAction(self.ui.actionExit)
 
@@ -599,6 +605,10 @@ class BLACS(object):
 
     def set_relaunch(self,value):
         self._relaunch = bool(value)
+
+    def on_restart(self):
+        self.set_relaunch(True)
+        self.ui.close()
 
     def restore_window(self,tab_data):
         # read out position settings:
@@ -640,7 +650,7 @@ class BLACS(object):
         from qtutils.qt.QtWidgets import QFileDialog, QMessageBox
         import json
         
-        dialog = QFileDialog(None, "Save Layout", self.exp_config.get('paths','experiment_shot_storage'), "JSON files (*.json)")
+        dialog = QFileDialog(None, "Save layout", self.exp_config.get('paths','experiment_shot_storage'), "JSON files (*.json)")
         dialog.setViewMode(QFileDialog.Detail)
         dialog.setAcceptMode(QFileDialog.AcceptSave)
         if dialog.exec():
@@ -670,7 +680,7 @@ class BLACS(object):
         from qtutils.qt.QtCore import QByteArray
         import json
         
-        dialog = QFileDialog(None, "Load Layout", self.exp_config.get('paths','experiment_shot_storage'), "JSON files (*.json)")
+        dialog = QFileDialog(None, "Load layout", self.exp_config.get('paths','experiment_shot_storage'), "JSON files (*.json)")
         dialog.setViewMode(QFileDialog.Detail)
         dialog.setFileMode(QFileDialog.ExistingFile)
         if dialog.exec():
