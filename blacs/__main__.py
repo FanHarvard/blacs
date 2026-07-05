@@ -293,13 +293,13 @@ class BLACS(object):
 
         # Style the dock widgets so that each device block reads as a single
         # 'card': the contents (device title, toolbar and controls) sit on one
-        # bordered palette(base) surface, like the tab pages of the old
+        # bordered palette(alternate-base) surface, like the tab pages of the old
         # QTabWidget based layout, with a shaded title band on top. Tabs of
         # tabbed docks get a bordered, raised look so the selected one is
         # obvious. Dock separators stay transparent to keep space between cards.
         self.ui.setStyleSheet(self.ui.styleSheet() + "\n" + """
             QDockWidget > .QFrame {
-                background-color: palette(base);
+                background-color: palette(alternate-base);
                 border: 1px solid palette(mid);
                 padding: 2px;
             }
@@ -322,7 +322,7 @@ class BLACS(object):
                 background: palette(window);
             }
             QTabBar::tab:selected {
-                background: palette(base);
+                background: palette(alternate-base);
             }
             QTabBar::tab:!selected {
                 margin-top: 3px;
