@@ -298,6 +298,10 @@ class BLACS(object):
         # tabbed docks get a bordered, raised look so the selected one is
         # obvious. Dock separators stay transparent to keep space between cards.
         self.ui.setStyleSheet(self.ui.styleSheet() + "\n" + """
+            QDockWidget #tab_header {
+                background-color: palette(midlight);
+                border-bottom: 1px solid palette(mid);
+            }
             QDockWidget > .QFrame {
                 background-color: palette(alternate-base);
                 border: 1px solid palette(mid);
