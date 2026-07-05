@@ -42,6 +42,7 @@ from qtutils.qt.QtCore import QTimer, Qt, qVersion, QEvent
 from qtutils.qt.QtGui import QIcon, QColor, QPalette
 from qtutils.qt.QtWidgets import (
     QMainWindow,
+    QTabWidget,
     QToolButton,
     QMessageBox,
     QFileDialog,
@@ -254,6 +255,9 @@ class BLACS(object):
         if hasattr(QMainWindow, 'GroupedDragging'):
             dock_options |= QMainWindow.GroupedDragging
         self.ui.setDockOptions(dock_options)
+        # Show the tab bar of tabbed docks above the docks, like the old
+        # QTabWidget based layout, rather than at the bottom of the dock area
+        self.ui.setTabPosition(Qt.AllDockWidgetAreas, QTabWidget.North)
 
         # Reparent the queue widget to bypass splitters
         queue_widget = self.ui.verticalLayoutWidget_2
@@ -287,11 +291,41 @@ class BLACS(object):
         self.dock_manager = DockManager(self.ui)
         self.tab_widgets = {0: self.dock_manager, 1: self.dock_manager, 2: self.dock_manager, 3: self.dock_manager}
 
-        # Style QTabBar tabs and QMainWindow dock separators to have comfortable spacing
+        # Style the dock widgets so that each device block reads as a single
+        # 'card': the contents (device title, toolbar and controls) sit on one
+        # bordered palette(base) surface, like the tab pages of the old
+        # QTabWidget based layout, with a shaded title band on top. Tabs of
+        # tabbed docks get a bordered, raised look so the selected one is
+        # obvious. Dock separators stay transparent to keep space between cards.
         self.ui.setStyleSheet(self.ui.styleSheet() + "\n" + """
+            QDockWidget > .QFrame {
+                background-color: palette(base);
+                border: 1px solid palette(mid);
+                padding: 2px;
+            }
+            QDockWidget QScrollArea,
+            QDockWidget QScrollArea > QWidget > QWidget {
+                background: transparent;
+                border: none;
+            }
+            QDockWidget::title {
+                background: palette(midlight);
+                border: 1px solid palette(mid);
+                padding: 3px 6px;
+            }
             QTabBar::tab {
                 padding: 6px 12px;
                 margin-right: 2px;
+                border: 1px solid palette(mid);
+                border-top-left-radius: 3px;
+                border-top-right-radius: 3px;
+                background: palette(window);
+            }
+            QTabBar::tab:selected {
+                background: palette(base);
+            }
+            QTabBar::tab:!selected {
+                margin-top: 3px;
             }
             QMainWindow::separator {
                 background: transparent;
