@@ -305,7 +305,6 @@ class BLACS(object):
             QDockWidget > .QFrame {
                 background-color: palette(alternate-base);
                 border: 1px solid palette(mid);
-                padding: 2px;
             }
             QDockWidget QScrollArea,
             QDockWidget QScrollArea > QWidget > QWidget {

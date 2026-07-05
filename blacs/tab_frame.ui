@@ -21,13 +21,13 @@
     <number>0</number>
    </property>
    <property name="leftMargin">
-    <number>3</number>
+    <number>0</number>
    </property>
    <property name="topMargin">
     <number>0</number>
    </property>
    <property name="rightMargin">
-    <number>3</number>
+    <number>0</number>
    </property>
    <property name="bottomMargin">
     <number>0</number>
@@ -151,8 +151,11 @@ all buffered instructions next shot</string>
             <property name="spacing">
              <number>3</number>
             </property>
+            <property name="leftMargin">
+             <number>3</number>
+            </property>
             <property name="rightMargin">
-             <number>0</number>
+             <number>3</number>
             </property>
             <item>
              <widget class="QTextEdit" name="error_message">
@@ -223,7 +226,16 @@ all buffered instructions next shot</string>
         </rect>
        </property>
        <layout class="QVBoxLayout" name="verticalLayout_3">
-        <property name="margin">
+        <property name="leftMargin">
+         <number>3</number>
+        </property>
+        <property name="topMargin">
+         <number>0</number>
+        </property>
+        <property name="rightMargin">
+         <number>3</number>
+        </property>
+        <property name="bottomMargin">
          <number>0</number>
         </property>
         <item>
@@ -286,6 +298,12 @@ all buffered instructions next shot</string>
     <layout class="QHBoxLayout" name="state_label_layout">
      <property name="spacing">
       <number>0</number>
+     </property>
+     <property name="leftMargin">
+      <number>6</number>
+     </property>
+     <property name="rightMargin">
+      <number>6</number>
      </property>
      <property name="topMargin">
       <number>2</number>
