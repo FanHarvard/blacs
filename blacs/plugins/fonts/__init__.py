@@ -65,6 +65,11 @@ class Plugin(object):
         global PLUGIN
         PLUGIN = self
         self.BLACS = BLACS
+        # The main window stylesheet as it is at startup; font-size rules are
+        # appended to it. Fonts must be applied via stylesheets: QFont-based
+        # mechanisms (QApplication.setFont, QWidget.setFont) are ignored by
+        # widgets styled by Qt Style Sheets, which the main window uses.
+        self._base_stylesheet = BLACS['ui'].styleSheet()
         # Remember the font size the application started with, so that a
         # default_size of 0 restores it
         self._startup_point_size = QApplication.instance().font().pointSize()
@@ -76,25 +81,28 @@ class Plugin(object):
         default_size = self.BLACS['settings'].get_value(Setting, 'default_size') or 0
         tab_sizes = self.BLACS['settings'].get_value(Setting, 'tab_sizes') or {}
 
-        # The default size applies application wide; all widgets without an
-        # explicit font follow it
+        # The default size applies to the whole main window
+        stylesheet = self._base_stylesheet
+        if default_size > 0:
+            stylesheet += "\nQWidget { font-size: %dpt; }" % default_size
+        self.BLACS['ui'].setStyleSheet(stylesheet)
+
+        # Also set the application font so that windows outside the main
+        # window stylesheet's scope (e.g. worker terminal output) follow
         qapplication = QApplication.instance()
         font = qapplication.font()
         font.setPointSize(default_size if default_size > 0 else self._startup_point_size)
         qapplication.setFont(font)
 
-        # Per-tab overrides: set an explicit font on the tab's top level
-        # frame, which the tab contents inherit. An empty QFont clears the
-        # override so the tab follows the application font again.
+        # Per-tab overrides: a stylesheet on the tab's top level frame takes
+        # precedence over the main window one for the tab's contents
         for tab_name, tab in self.BLACS.get('tablist', {}).items():
             try:
                 size = int(tab_sizes.get(tab_name, 0))
                 if size > 0:
-                    tab_font = QFont(font)
-                    tab_font.setPointSize(size)
-                    tab._ui.setFont(tab_font)
+                    tab._ui.setStyleSheet("QWidget { font-size: %dpt; }" % size)
                 else:
-                    tab._ui.setFont(QFont())
+                    tab._ui.setStyleSheet("")
             except Exception:
                 logger.exception('Could not set font size of tab %s'%tab_name)
 
