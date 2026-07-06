@@ -13,7 +13,6 @@
 import logging
 
 from qtutils.qt.QtCore import Qt
-from qtutils.qt.QtGui import QFont
 from qtutils.qt.QtWidgets import (
     QApplication,
     QFormLayout,
@@ -76,32 +75,49 @@ class Plugin(object):
         self.update_fonts()
 
     def update_fonts(self):
+        """Apply the saved font size settings"""
         if self.BLACS is None:
             return
         default_size = self.BLACS['settings'].get_value(Setting, 'default_size') or 0
         tab_sizes = self.BLACS['settings'].get_value(Setting, 'tab_sizes') or {}
+        self.apply_fonts(default_size, tab_sizes)
 
-        # The default size applies to the whole main window
-        stylesheet = self._base_stylesheet
+    def apply_fonts(self, default_size, tab_sizes):
+        """Apply the given font sizes (also used for live preview from the
+        preferences page, with sizes that are not saved yet)"""
+        if self.BLACS is None:
+            return
+        effective_default = default_size if default_size > 0 else self._startup_point_size
+
+        # The default size applies to the whole main window. To remove a
+        # rule, first apply one at the default size: internal editors of
+        # complex widgets (spinboxes, comboboxes) keep the last
+        # stylesheet-assigned font when a font rule simply disappears, so
+        # they must be flushed to the right size before the rule is removed.
+        ui = self.BLACS['ui']
         if default_size > 0:
-            stylesheet += "\nQWidget { font-size: %dpt; }" % default_size
-        self.BLACS['ui'].setStyleSheet(stylesheet)
+            ui.setStyleSheet(self._base_stylesheet + "\nQWidget { font-size: %dpt; }" % default_size)
+        else:
+            ui.setStyleSheet(self._base_stylesheet + "\nQWidget { font-size: %dpt; }" % effective_default)
+            ui.setStyleSheet(self._base_stylesheet)
 
         # Also set the application font so that windows outside the main
         # window stylesheet's scope (e.g. worker terminal output) follow
         qapplication = QApplication.instance()
         font = qapplication.font()
-        font.setPointSize(default_size if default_size > 0 else self._startup_point_size)
+        font.setPointSize(effective_default)
         qapplication.setFont(font)
 
         # Per-tab overrides: a stylesheet on the tab's top level frame takes
-        # precedence over the main window one for the tab's contents
+        # precedence over the main window one for the tab's contents. The
+        # same flush is needed when clearing an override.
         for tab_name, tab in self.BLACS.get('tablist', {}).items():
             try:
                 size = int(tab_sizes.get(tab_name, 0))
                 if size > 0:
                     tab._ui.setStyleSheet("QWidget { font-size: %dpt; }" % size)
                 else:
+                    tab._ui.setStyleSheet("QWidget { font-size: %dpt; }" % effective_default)
                     tab._ui.setStyleSheet("")
             except Exception:
                 logger.exception('Could not set font size of tab %s'%tab_name)
@@ -121,9 +137,14 @@ class Setting(object):
         self.data = data
         self.data.setdefault('default_size', 0)
         self.data.setdefault('tab_sizes', {})
+        self._previewed = False
+        self._saved = False
 
     # Create the page, return the page and an icon to use on the label (the class name attribute will be used for the label text)
     def create_dialog(self, notebook):
+        self._previewed = False
+        self._saved = False
+
         ui = QWidget()
         layout = QVBoxLayout(ui)
 
@@ -132,10 +153,11 @@ class Setting(object):
         self.default_size_widget.setRange(0, 72)
         self.default_size_widget.setSpecialValueText('application default')
         self.default_size_widget.setValue(int(self.data['default_size']))
+        self.default_size_widget.valueChanged.connect(self.preview)
         form.addRow('Default font size (pt)', self.default_size_widget)
         layout.addLayout(form)
 
-        layout.addWidget(QLabel('Font size of each tab (\'default\' follows the default size above):'))
+        layout.addWidget(QLabel('Font size of each tab (\'default\' follows the default size above). Changes are applied immediately; Cancel restores the saved sizes:'))
 
         # List the current tabs, plus any tabs with a saved override that are
         # not currently present (e.g. temporarily removed devices)
@@ -156,10 +178,25 @@ class Setting(object):
             spinbox.setRange(0, 72)
             spinbox.setSpecialValueText('default')
             spinbox.setValue(int(self.data['tab_sizes'].get(tab_name, 0)))
+            spinbox.valueChanged.connect(self.preview)
             self.table.setCellWidget(row, 1, spinbox)
         layout.addWidget(self.table)
 
         return ui, None
+
+    def _current_tab_sizes(self):
+        tab_sizes = {}
+        for row in range(self.table.rowCount()):
+            size = self.table.cellWidget(row, 1).value()
+            if size > 0:
+                tab_sizes[str(self.table.item(row, 0).text())] = size
+        return tab_sizes
+
+    def preview(self, *args):
+        """Apply the sizes currently entered in the dialog immediately"""
+        if PLUGIN is not None:
+            self._previewed = True
+            PLUGIN.apply_fonts(self.default_size_widget.value(), self._current_tab_sizes())
 
     def get_value(self, name):
         if name in self.data:
@@ -168,14 +205,13 @@ class Setting(object):
         return None
 
     def save(self):
+        self._saved = True
         self.data['default_size'] = self.default_size_widget.value()
-        tab_sizes = {}
-        for row in range(self.table.rowCount()):
-            size = self.table.cellWidget(row, 1).value()
-            if size > 0:
-                tab_sizes[str(self.table.item(row, 0).text())] = size
-        self.data['tab_sizes'] = tab_sizes
+        self.data['tab_sizes'] = self._current_tab_sizes()
         return self.data
 
     def close(self):
-        pass
+        # If the dialog was cancelled after live previewing, restore the
+        # saved sizes (save() is only called when the dialog is accepted)
+        if self._previewed and not self._saved and PLUGIN is not None:
+            PLUGIN.update_fonts()
