@@ -148,12 +148,20 @@ class Setting(object):
         ui = QWidget()
         layout = QVBoxLayout(ui)
 
+        # The size that 'application default' corresponds to
+        self._startup_size = None
+        if PLUGIN is not None:
+            self._startup_size = PLUGIN._startup_point_size
+        if not self._startup_size:
+            self._startup_size = QApplication.instance().font().pointSize()
+
         form = QFormLayout()
         self.default_size_widget = QSpinBox()
         self.default_size_widget.setRange(0, 72)
-        self.default_size_widget.setSpecialValueText('application default')
+        self.default_size_widget.setSpecialValueText('application default (%dpt)' % self._startup_size)
         self.default_size_widget.setValue(int(self.data['default_size']))
         self.default_size_widget.valueChanged.connect(self.preview)
+        self.default_size_widget.valueChanged.connect(self.update_default_labels)
         form.addRow('Default font size (pt)', self.default_size_widget)
         layout.addLayout(form)
 
@@ -182,7 +190,15 @@ class Setting(object):
             self.table.setCellWidget(row, 1, spinbox)
         layout.addWidget(self.table)
 
+        self.update_default_labels()
+
         return ui, None
+
+    def update_default_labels(self, *args):
+        """Show the size the 'default' entries correspond to"""
+        effective = self.default_size_widget.value() or self._startup_size
+        for row in range(self.table.rowCount()):
+            self.table.cellWidget(row, 1).setSpecialValueText('default (%dpt)' % effective)
 
     def _current_tab_sizes(self):
         tab_sizes = {}
