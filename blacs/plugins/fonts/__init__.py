@@ -129,6 +129,22 @@ class Plugin(object):
         pass
 
 
+class SizeSpinBox(QSpinBox):
+    """Spin box whose minimum is a special 'default' value. Stepping away
+    from the default starts from the size the default resolves to: e.g.
+    stepping up from 'default (10pt)' gives 11pt rather than 1pt."""
+    def __init__(self, get_default_size, *args, **kwargs):
+        QSpinBox.__init__(self, *args, **kwargs)
+        self._get_default_size = get_default_size
+
+    def stepBy(self, steps):
+        if self.value() == self.minimum() and steps:
+            base = int(self._get_default_size() or 0)
+            self.setValue(max(self.minimum() + 1, base + steps))
+        else:
+            QSpinBox.stepBy(self, steps)
+
+
 class Setting(object):
     name = name
 
@@ -156,7 +172,7 @@ class Setting(object):
             self._startup_size = QApplication.instance().font().pointSize()
 
         form = QFormLayout()
-        self.default_size_widget = QSpinBox()
+        self.default_size_widget = SizeSpinBox(lambda: self._startup_size)
         self.default_size_widget.setRange(0, 72)
         self.default_size_widget.setSpecialValueText('application default (%dpt)' % self._startup_size)
         self.default_size_widget.setValue(int(self.data['default_size']))
@@ -182,7 +198,7 @@ class Setting(object):
             item = QTableWidgetItem(tab_name)
             item.setFlags(item.flags() & ~Qt.ItemIsEditable)
             self.table.setItem(row, 0, item)
-            spinbox = QSpinBox()
+            spinbox = SizeSpinBox(lambda: self.default_size_widget.value() or self._startup_size)
             spinbox.setRange(0, 72)
             spinbox.setSpecialValueText('default')
             spinbox.setValue(int(self.data['tab_sizes'].get(tab_name, 0)))
