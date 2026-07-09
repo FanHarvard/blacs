@@ -38,7 +38,7 @@ WINDOWS = platform.system() == 'Windows'
 # No splash update for Qt - the splash code has already imported it:
 from qtutils import inmain_decorator, inmain_later, inmain, inthread, UiLoader
 import qtutils.icons  # import has side-effects we rely on
-from qtutils.qt.QtCore import QTimer, Qt, qVersion, QEvent
+from qtutils.qt.QtCore import QTimer, Qt, qVersion, QEvent, QByteArray
 from qtutils.qt.QtGui import QIcon, QColor, QPalette
 from qtutils.qt.QtWidgets import (
     QMainWindow,
@@ -121,6 +121,8 @@ from blacs import BLACS_DIR
 
 class BLACSWindow(QMainWindow):
 
+    _startup_dock_state = None
+
     def closeEvent(self, event):
         if self.blacs.exit_complete:
             event.accept()
@@ -144,6 +146,14 @@ class BLACSWindow(QMainWindow):
                 inmain_later(self.blacs.on_save_exit)
 
             QTimer.singleShot(100,self.close)
+
+    def resizeEvent(self, event):
+        # While the window is being realised at startup, maximize and DPI
+        # scaling arrive as resize events after show(); re-apply the saved
+        # dock layout so it is laid out against the final geometry.
+        if self._startup_dock_state is not None:
+            self.restoreState(self._startup_dock_state)
+        return super().resizeEvent(event)
 
     def changeEvent(self, event):
         
@@ -230,6 +240,8 @@ class BLACS(object):
         self.qt_application = application
         #self.qt_application.aboutToQuit.connect(self.destroy)
         self._relaunch = False
+        self._restore_maximized = False
+        self._saved_dock_state = None
         self.exiting = False
         self.exit_complete = False
 
@@ -605,7 +617,21 @@ class BLACS(object):
 
         splash.update_text('done')
         logger.info('showing UI')
-        self.ui.show()
+        if self._restore_maximized:
+            self.ui.showMaximized()
+        else:
+            self.ui.show()
+        if self._saved_dock_state is not None:
+            # order_tabs() ran restoreState() before the window was shown, so
+            # the dock layout was computed against the unrealised geometry.
+            # Re-apply once now, and again on each resize for the first two
+            # seconds (see BLACSWindow.resizeEvent): the final maximized,
+            # DPI-scaled size only arrives as resize events after show().
+            self.ui._startup_dock_state = self._saved_dock_state
+            QTimer.singleShot(0, lambda: self.ui.restoreState(self._saved_dock_state))
+            def _end_startup_dock_restore():
+                self.ui._startup_dock_state = None
+            QTimer.singleShot(2000, _end_startup_dock_restore)
 
     def set_relaunch(self,value):
         self._relaunch = bool(value)
@@ -618,7 +644,12 @@ class BLACS(object):
         # read out position settings:
         try:
             settings = tab_data.get('BLACS settings', {})
-            if all(k in settings for k in ["window_xpos", "window_ypos", "window_frame_width", "window_frame_height", "window_width", "window_height"]):
+            if 'window_geometry' in settings:
+                geometry_hex = settings['window_geometry']
+                if isinstance(geometry_hex, bytes):
+                    geometry_hex = geometry_hex.decode('utf-8')
+                self.ui.restoreGeometry(QByteArray.fromHex(geometry_hex.encode('utf-8')))
+            elif all(k in settings for k in ["window_xpos", "window_ypos", "window_frame_width", "window_frame_height", "window_width", "window_height"]):
                 self.ui.move(
                     settings["window_xpos"] - settings['window_frame_width'] // 2,
                     settings["window_ypos"] - settings['window_frame_height'] + settings['window_frame_width'] // 2,
@@ -627,8 +658,16 @@ class BLACS(object):
                     settings["window_width"],
                     settings["window_height"],
                 )
+            # Saving while maximized used to store garbage frame offsets, which
+            # can leave the normal geometry off-screen; pull it back if so.
+            for screen in QApplication.screens():
+                if screen.availableGeometry().intersects(self.ui.frameGeometry()):
+                    break
+            else:
+                self.ui.move(50, 50)
 
-            if 'window_maximized' in settings and settings['window_maximized']:
+            self._restore_maximized = bool(settings.get('window_maximized', False))
+            if self._restore_maximized and self.ui.isVisible():
                 self.ui.showMaximized()
 
             for pane_name,pane in self.panes.items():
@@ -641,11 +680,12 @@ class BLACS(object):
     def order_tabs(self,tab_data):
         # If we have a saved dock state in BLACS settings, restore it
         if 'BLACS settings' in tab_data and 'dock_state' in tab_data['BLACS settings']:
-            from qtutils.qt.QtCore import QByteArray
             dock_state_hex = tab_data['BLACS settings']['dock_state']
             if isinstance(dock_state_hex, bytes):
                 dock_state_hex = dock_state_hex.decode('utf-8')
-            self.ui.restoreState(QByteArray.fromHex(dock_state_hex.encode('utf-8')))
+            state = QByteArray.fromHex(dock_state_hex.encode('utf-8'))
+            self._saved_dock_state = state
+            self.ui.restoreState(state)
         else:
             # Fallback to tabifying all docks together (like the original single notebook)
             self.dock_manager.tabify_all_docks()
@@ -681,7 +721,6 @@ class BLACS(object):
 
     def on_load_layout(self, *args, **kwargs):
         from qtutils.qt.QtWidgets import QFileDialog, QMessageBox
-        from qtutils.qt.QtCore import QByteArray
         import json
         
         dialog = QFileDialog(None, "Load layout", self.exp_config.get('paths','experiment_shot_storage'), "JSON files (*.json)")
