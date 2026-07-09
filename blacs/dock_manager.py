@@ -47,7 +47,9 @@ class DockManager(object):
         dock.setObjectName(title)
         dock.setWidget(widget)
         dock.setAllowedAreas(Qt.AllDockWidgetAreas)
-        
+        dock.topLevelChanged.connect(
+            lambda floating, dock=dock: self._on_top_level_changed(dock, floating))
+
         self.docks[widget] = dock
         self.main_window.addDockWidget(Qt.RightDockWidgetArea, dock)
         widget.show()
@@ -91,6 +93,24 @@ class DockManager(object):
         if dock is not None:
             return dock.widget()
         return None
+
+    def _on_top_level_changed(self, dock, floating):
+        if not floating:
+            return
+        # Give floating docks a native title bar with minimize/maximize buttons.
+        # setWindowFlags() hides the window, so re-show it, but only if it was
+        # visible: during startup restoreState() floats docks while everything
+        # is still hidden, and showing them here would flash orphan windows.
+        visible = dock.isVisible()
+        dock.setWindowFlags(
+            Qt.CustomizeWindowHint
+            | Qt.Window
+            | Qt.WindowMinimizeButtonHint
+            | Qt.WindowMaximizeButtonHint
+            | Qt.WindowCloseButtonHint
+        )
+        if visible:
+            dock.show()
 
     def tabify_all_docks(self):
         docks = list(self.docks.values())
