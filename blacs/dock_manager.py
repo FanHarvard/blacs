@@ -49,6 +49,8 @@ class DockManager(object):
         dock.setAllowedAreas(Qt.AllDockWidgetAreas)
         dock.topLevelChanged.connect(
             lambda floating, dock=dock: self._on_top_level_changed(dock, floating))
+        # Let the main window track dock sizes for proportional resizing
+        dock.installEventFilter(self.main_window)
 
         self.docks[widget] = dock
         self.main_window.addDockWidget(Qt.RightDockWidgetArea, dock)

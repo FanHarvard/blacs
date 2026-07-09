@@ -47,7 +47,8 @@ from qtutils.qt.QtWidgets import (
     QMessageBox,
     QFileDialog,
     QApplication,
-    QWidget
+    QWidget,
+    QDockWidget
 )
 from qtutils.qt import QT_ENV
 PYQT_VERSION_STR = importlib.metadata.version(QT_ENV)
@@ -122,6 +123,9 @@ from blacs import BLACS_DIR
 class BLACSWindow(QMainWindow):
 
     _startup_dock_state = None
+    _dock_sizes = None
+    _dock_ref_size = None
+    _dock_capture_pending = False
 
     def closeEvent(self, event):
         if self.blacs.exit_complete:
@@ -153,7 +157,59 @@ class BLACSWindow(QMainWindow):
         # dock layout so it is laid out against the final geometry.
         if self._startup_dock_state is not None:
             self.restoreState(self._startup_dock_state)
+        elif self._dock_sizes and self._dock_ref_size is not None:
+            # Scale docks with the window so the dock/central proportions
+            # survive maximizing and un-maximizing, rather than all extra
+            # width going to the central widget. Sizes come from the last
+            # deferred capture: by the time this handler runs the docks have
+            # already been re-laid-out for the new window size, and docks
+            # behind the current tab report stale geometry, so live sizes
+            # cannot be used. Heights are left alone: Qt already scales
+            # stacked docks proportionally in the vertical direction.
+            new, ref = event.size(), self._dock_ref_size
+            try:
+                docks = [d for d in self._dock_sizes
+                         if not d.isFloating() and not d.isHidden()]
+            except RuntimeError:
+                # A dock has been deleted since the last capture
+                docks = []
+                self._dock_sizes = None
+            if docks and ref.width() > 0 and new.width() != ref.width():
+                scale = new.width() / ref.width()
+                self.resizeDocks(
+                    docks,
+                    [round(self._dock_sizes[d][0] * scale) for d in docks],
+                    Qt.Horizontal,
+                )
+        self._schedule_dock_size_capture()
         return super().resizeEvent(event)
+
+    def eventFilter(self, obj, event):
+        # Installed on each dock by DockManager.addTab: track dock size
+        # changes (e.g. the user dragging a separator) so the proportional
+        # scaling in resizeEvent works from up-to-date sizes.
+        if event.type() == QEvent.Type.Resize and isinstance(obj, QDockWidget):
+            self._schedule_dock_size_capture()
+        return super().eventFilter(obj, event)
+
+    def _schedule_dock_size_capture(self):
+        if not self._dock_capture_pending:
+            self._dock_capture_pending = True
+            QTimer.singleShot(0, self._capture_dock_sizes)
+
+    def _capture_dock_sizes(self):
+        self._dock_capture_pending = False
+        # visibleRegion() distinguishes the current tab of a tabbed dock
+        # group from the ones behind it, whose stale geometry must not be
+        # captured; it is only valid once layout and painting have settled,
+        # hence the deferred capture.
+        sizes = {d: (d.width(), d.height())
+                 for d in self.findChildren(QDockWidget)
+                 if not d.isFloating() and not d.isHidden()
+                 and not d.visibleRegion().isEmpty()}
+        if sizes:
+            self._dock_sizes = sizes
+            self._dock_ref_size = self.size()
 
     def changeEvent(self, event):
         
