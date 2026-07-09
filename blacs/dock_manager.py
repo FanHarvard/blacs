@@ -11,10 +11,28 @@
 #                                                                   #
 #####################################################################
 import logging
+import platform
 from qtutils.qt.QtWidgets import QDockWidget, QTabBar
 from qtutils.qt.QtCore import Qt
 
 logger = logging.getLogger('BLACS.DockManager')
+
+if platform.system() == 'Windows':
+    import ctypes
+    from ctypes import wintypes
+
+    GWL_EXSTYLE = -20
+    WS_EX_APPWINDOW = 0x00040000
+    GWLP_HWNDPARENT = -8
+
+    _user32 = ctypes.WinDLL('user32', use_last_error=True)
+    # On 32-bit Windows the *Ptr functions are macros, not exports
+    _GetWindowLongPtrW = getattr(_user32, 'GetWindowLongPtrW', None) or _user32.GetWindowLongW
+    _GetWindowLongPtrW.restype = ctypes.c_ssize_t
+    _GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+    _SetWindowLongPtrW = getattr(_user32, 'SetWindowLongPtrW', None) or _user32.SetWindowLongW
+    _SetWindowLongPtrW.restype = ctypes.c_ssize_t
+    _SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
 
 class MockTabBar(object):
     def __init__(self, main_window):
@@ -49,6 +67,8 @@ class DockManager(object):
         dock.setAllowedAreas(Qt.AllDockWidgetAreas)
         dock.topLevelChanged.connect(
             lambda floating, dock=dock: self._on_top_level_changed(dock, floating))
+        dock.visibilityChanged.connect(
+            lambda visible, dock=dock: self._on_visibility_changed(dock, visible))
         # Let the main window track dock sizes for proportional resizing
         dock.installEventFilter(self.main_window)
 
@@ -97,22 +117,42 @@ class DockManager(object):
         return None
 
     def _on_top_level_changed(self, dock, floating):
-        if not floating:
-            return
-        # Give floating docks a native title bar with minimize/maximize buttons.
-        # setWindowFlags() hides the window, so re-show it, but only if it was
-        # visible: during startup restoreState() floats docks while everything
-        # is still hidden, and showing them here would flash orphan windows.
-        visible = dock.isVisible()
-        dock.setWindowFlags(
-            Qt.CustomizeWindowHint
-            | Qt.Window
-            | Qt.WindowMinimizeButtonHint
-            | Qt.WindowMaximizeButtonHint
-            | Qt.WindowCloseButtonHint
-        )
-        if visible:
+        if floating and dock.isVisible():
+            self._apply_floating_decorations(dock)
+
+    def _on_visibility_changed(self, dock, visible):
+        # Docks restored as floating while the main window was still hidden
+        # get their decorations once they first become visible.
+        if visible and dock.isFloating():
+            self._apply_floating_decorations(dock)
+
+    def _apply_floating_decorations(self, dock):
+        # Give floating docks a native title bar with minimize/maximize
+        # buttons. Skip if already applied: setWindowFlags() recreates the
+        # native window, which would abort an in-progress drag.
+        if not (dock.windowFlags() & Qt.WindowMaximizeButtonHint):
+            dock.setWindowFlags(
+                Qt.CustomizeWindowHint
+                | Qt.Window
+                | Qt.WindowMinimizeButtonHint
+                | Qt.WindowMaximizeButtonHint
+                | Qt.WindowCloseButtonHint
+            )
+            # setWindowFlags() hides the window; re-show it
             dock.show()
+        self._release_native_owner(dock)
+
+    def _release_native_owner(self, dock):
+        # A floating dock is natively an owned window: always above its
+        # owner, no taskbar button, and it minimizes to the desktop corner.
+        # Give it its own (grouped) taskbar entry and let the main window
+        # rise above it by clearing the owner.
+        if platform.system() != 'Windows':
+            return
+        hwnd = int(dock.winId())
+        exstyle = _GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+        _SetWindowLongPtrW(hwnd, GWL_EXSTYLE, exstyle | WS_EX_APPWINDOW)
+        _SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0)
 
     def tabify_all_docks(self):
         docks = list(self.docks.values())
