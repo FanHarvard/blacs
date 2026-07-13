@@ -13,7 +13,7 @@
 import logging
 import platform
 from qtutils.qt.QtWidgets import QDockWidget, QTabBar
-from qtutils.qt.QtCore import Qt
+from qtutils.qt.QtCore import Qt, QEvent, QObject, QTimer
 
 logger = logging.getLogger('BLACS.DockManager')
 
@@ -52,14 +52,36 @@ class MockTabBar(object):
                     tab_bar.setTabTextColor(index, color)
                     return
 
+class _FloatingDockWatcher(QObject):
+    """Repairs floating dock decorations after Qt resets them.
+
+    QDockWidget treats native title bar clicks and drags as dock drags and
+    re-applies its own frameless window flags on release (wiping our native
+    title bar, taskbar entry and cleared owner). Watch for the accompanying
+    events and re-apply; _apply_floating_decorations is a no-op when the
+    flags are already ours.
+    """
+    def __init__(self, manager):
+        QObject.__init__(self)
+        self._manager = manager
+
+    def eventFilter(self, dock, event):
+        if event.type() in (QEvent.Type.WinIdChange,
+                            QEvent.Type.WindowStateChange,
+                            QEvent.Type.WindowActivate,
+                            QEvent.Type.Show):
+            QTimer.singleShot(0, lambda: self._manager._reapply_decorations(dock))
+        return False
+
 class DockManager(object):
     is_dock_manager = True
-    
+
     def __init__(self, main_window):
         self.main_window = main_window
         self.docks = {}  # maps widget -> QDockWidget
         self._tab_bar = MockTabBar(main_window)
-        
+        self._floating_watcher = _FloatingDockWatcher(self)
+
     def addTab(self, widget, title):
         dock = QDockWidget(title, self.main_window)
         dock.setObjectName(title)
@@ -71,6 +93,7 @@ class DockManager(object):
             lambda visible, dock=dock: self._on_visibility_changed(dock, visible))
         # Let the main window track dock sizes for proportional resizing
         dock.installEventFilter(self.main_window)
+        dock.installEventFilter(self._floating_watcher)
 
         self.docks[widget] = dock
         self.main_window.addDockWidget(Qt.RightDockWidgetArea, dock)
@@ -125,6 +148,21 @@ class DockManager(object):
         # get their decorations once they first become visible.
         if visible and dock.isFloating():
             self._apply_floating_decorations(dock)
+
+    def refresh_floating_docks(self):
+        for dock in list(self.docks.values()):
+            self._reapply_decorations(dock)
+
+    def _reapply_decorations(self, dock):
+        try:
+            if not dock.isFloating() or not dock.isVisible() or dock.isMinimized():
+                # Repairing while minimized would recreate the native window
+                # and could pull it out of the taskbar; the Show /
+                # WindowStateChange on restore triggers the repair instead.
+                return
+        except RuntimeError:
+            return  # dock C++ object deleted
+        self._apply_floating_decorations(dock)
 
     def _apply_floating_decorations(self, dock):
         # Give floating docks a native title bar with minimize/maximize
