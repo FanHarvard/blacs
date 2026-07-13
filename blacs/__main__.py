@@ -126,6 +126,7 @@ class BLACSWindow(QMainWindow):
     _dock_sizes = None
     _dock_ref_size = None
     _dock_capture_pending = False
+    _dock_capture_suppressed_until = 0.0
 
     def closeEvent(self, event):
         if self.blacs.exit_complete:
@@ -174,14 +175,26 @@ class BLACSWindow(QMainWindow):
                 # A dock has been deleted since the last capture
                 docks = []
                 self._dock_sizes = None
-            if docks and ref.width() > 0 and new.width() != ref.width():
+            if docks and ref.width() > 0:
+                # Always re-assert the target widths, even at scale 1.0: the
+                # current layout may have been distorted by minimum-size
+                # clamping at a smaller window size, and the stored baseline
+                # is deliberately not updated by window-driven relayouts.
                 scale = new.width() / ref.width()
                 self.resizeDocks(
                     docks,
                     [round(self._dock_sizes[d][0] * scale) for d in docks],
                     Qt.Horizontal,
                 )
-        self._schedule_dock_size_capture()
+        # The stored dock sizes are the user's intended proportions and must
+        # only be updated by out-of-band dock resizes (separator drags and
+        # the like), never by window-driven relayouts: those include
+        # minimum-size clamping, which would make a distorted small-window
+        # layout the new scaling baseline. The relayout's dock resize events
+        # (and hence the captures they schedule) can trail the window resize
+        # by several event-loop turns, so suppress captures for a short
+        # window of time rather than a single deferred capture.
+        self._dock_capture_suppressed_until = time.monotonic() + 0.2
         return super().resizeEvent(event)
 
     def eventFilter(self, obj, event):
@@ -199,6 +212,9 @@ class BLACSWindow(QMainWindow):
 
     def _capture_dock_sizes(self):
         self._dock_capture_pending = False
+        if time.monotonic() < self._dock_capture_suppressed_until:
+            # Triggered by a window-driven relayout; keep the previous sizes
+            return
         # visibleRegion() distinguishes the current tab of a tabbed dock
         # group from the ones behind it, whose stale geometry must not be
         # captured; it is only valid once layout and painting have settled,
@@ -687,6 +703,12 @@ class BLACS(object):
             QTimer.singleShot(0, lambda: self.ui.restoreState(self._saved_dock_state))
             def _end_startup_dock_restore():
                 self.ui._startup_dock_state = None
+                # Establish the baseline for proportional dock scaling from
+                # the settled startup layout, and decorate any docks that
+                # were restored as floating.
+                self.ui._dock_capture_suppressed_until = 0.0
+                self.ui._capture_dock_sizes()
+                self.dock_manager.refresh_floating_docks()
             QTimer.singleShot(2000, _end_startup_dock_restore)
 
     def set_relaunch(self,value):
