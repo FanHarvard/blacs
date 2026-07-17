@@ -12,8 +12,10 @@
 #####################################################################
 import logging
 import platform
-from qtutils.qt.QtWidgets import QDockWidget, QTabBar
-from qtutils.qt.QtCore import Qt, QEvent, QObject, QTimer
+from qtutils.qt.QtWidgets import QDockWidget, QTabBar, QApplication
+from qtutils.qt.QtCore import (
+    Qt, QEvent, QObject, QTimer, QAbstractNativeEventFilter
+)
 
 logger = logging.getLogger('BLACS.DockManager')
 
@@ -25,6 +27,20 @@ if platform.system() == 'Windows':
     WS_EX_APPWINDOW = 0x00040000
     GWLP_HWNDPARENT = -8
 
+    WM_SYSCOMMAND = 0x0112
+    MF_STRING = 0x0
+    MF_SEPARATOR = 0x800
+    MF_BYCOMMAND = 0x0
+    MF_CHECKED = 0x8
+    MF_UNCHECKED = 0x0
+    # Custom system-menu IDs must stay below 0xF000 to avoid the SC_* range
+    ID_ALWAYS_ON_TOP = 0x1000
+    HWND_TOPMOST = -1
+    HWND_NOTOPMOST = -2
+    SWP_NOSIZE = 0x1
+    SWP_NOMOVE = 0x2
+    SWP_NOACTIVATE = 0x10
+
     _user32 = ctypes.WinDLL('user32', use_last_error=True)
     # On 32-bit Windows the *Ptr functions are macros, not exports
     _GetWindowLongPtrW = getattr(_user32, 'GetWindowLongPtrW', None) or _user32.GetWindowLongW
@@ -33,6 +49,37 @@ if platform.system() == 'Windows':
     _SetWindowLongPtrW = getattr(_user32, 'SetWindowLongPtrW', None) or _user32.SetWindowLongW
     _SetWindowLongPtrW.restype = ctypes.c_ssize_t
     _SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+    _user32.GetSystemMenu.restype = wintypes.HMENU
+    _user32.GetSystemMenu.argtypes = [wintypes.HWND, wintypes.BOOL]
+    _user32.AppendMenuW.restype = wintypes.BOOL
+    _user32.AppendMenuW.argtypes = [wintypes.HMENU, wintypes.UINT,
+                                    ctypes.c_size_t, wintypes.LPCWSTR]
+    _user32.GetMenuState.restype = wintypes.UINT
+    _user32.GetMenuState.argtypes = [wintypes.HMENU, wintypes.UINT,
+                                     wintypes.UINT]
+    _user32.CheckMenuItem.restype = wintypes.DWORD
+    _user32.CheckMenuItem.argtypes = [wintypes.HMENU, wintypes.UINT,
+                                      wintypes.UINT]
+    _user32.SetWindowPos.restype = wintypes.BOOL
+    _user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND,
+                                     ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_int, ctypes.c_int,
+                                     wintypes.UINT]
+
+    class _SysMenuFilter(QAbstractNativeEventFilter):
+        """Handles the custom "Always on top" system menu item of decorated
+        floating windows."""
+        def __init__(self, manager):
+            QAbstractNativeEventFilter.__init__(self)
+            self._manager = manager
+
+        def nativeEventFilter(self, event_type, message):
+            if event_type == b'windows_generic_MSG':
+                msg = wintypes.MSG.from_address(int(message))
+                if msg.message == WM_SYSCOMMAND and msg.wParam == ID_ALWAYS_ON_TOP:
+                    self._manager._toggle_always_on_top(int(msg.hWnd))
+                    return True, 0
+            return False, 0
 
 class MockTabBar(object):
     def __init__(self, main_window):
@@ -98,6 +145,13 @@ class DockManager(object):
         # Watch the main window's ChildAdded events for the group windows Qt
         # creates when a dock is dropped onto a floating dock
         main_window.installEventFilter(self._floating_watcher)
+        if platform.system() == 'Windows':
+            # Route clicks on the "Always on top" system menu item of
+            # decorated floating windows (see _release_native_owner)
+            self._sysmenu_filter = _SysMenuFilter(self)
+            app = QApplication.instance()
+            if app is not None:
+                app.installNativeEventFilter(self._sysmenu_filter)
 
     def addTab(self, widget, title):
         dock = QDockWidget(title, self.main_window)
@@ -229,6 +283,51 @@ class DockManager(object):
         exstyle = _GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
         _SetWindowLongPtrW(hwnd, GWL_EXSTYLE, exstyle | WS_EX_APPWINDOW)
         _SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0)
+        # Add an "Always on top" toggle to the native system menu (the menu
+        # is recreated with the native window, so re-add each time), and
+        # re-assert the topmost state, which is also lost on recreation.
+        menu = _user32.GetSystemMenu(wintypes.HWND(hwnd), False)
+        if menu and _user32.GetMenuState(menu, ID_ALWAYS_ON_TOP, MF_BYCOMMAND) == 0xFFFFFFFF:
+            _user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+            _user32.AppendMenuW(menu, MF_STRING, ID_ALWAYS_ON_TOP, "Always on top")
+        on_top = bool(dock.property('_blacs_always_on_top'))
+        _user32.SetWindowPos(wintypes.HWND(hwnd),
+                             wintypes.HWND(HWND_TOPMOST if on_top else HWND_NOTOPMOST),
+                             0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        if menu:
+            _user32.CheckMenuItem(menu, ID_ALWAYS_ON_TOP,
+                                  MF_BYCOMMAND | (MF_CHECKED if on_top else MF_UNCHECKED))
+
+    def _toggle_always_on_top(self, hwnd):
+        w = self._widget_for_hwnd(hwnd)
+        if w is None:
+            return
+        on_top = not bool(w.property('_blacs_always_on_top'))
+        w.setProperty('_blacs_always_on_top', on_top)
+        _user32.SetWindowPos(wintypes.HWND(hwnd),
+                             wintypes.HWND(HWND_TOPMOST if on_top else HWND_NOTOPMOST),
+                             0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        menu = _user32.GetSystemMenu(wintypes.HWND(hwnd), False)
+        if menu:
+            _user32.CheckMenuItem(menu, ID_ALWAYS_ON_TOP,
+                                  MF_BYCOMMAND | (MF_CHECKED if on_top else MF_UNCHECKED))
+
+    def _widget_for_hwnd(self, hwnd):
+        for dock in list(self.docks.values()):
+            try:
+                if dock.isFloating() and int(dock.winId()) == hwnd:
+                    return dock
+            except RuntimeError:
+                continue
+        for child in self.main_window.children():
+            if (child.isWidgetType()
+                    and child.metaObject().className() == 'QDockWidgetGroupWindow'):
+                try:
+                    if int(child.winId()) == hwnd:
+                        return child
+                except RuntimeError:
+                    continue
+        return None
 
     def tabify_all_docks(self):
         docks = list(self.docks.values())
