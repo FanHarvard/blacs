@@ -113,18 +113,20 @@ class _FloatingDockWatcher(QObject):
         self._manager = manager
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.ChildAdded:
-            child = event.child()
-            if child is not None and child.isWidgetType():
-                # A dock dropped onto a floating dock makes Qt move both into
-                # a new floating group window (a main window child), which
-                # needs the same decorations as a floating dock. Identifying
-                # it must wait until construction completes: ChildAdded fires
-                # from the base-class constructor, where the child still
-                # reports itself as a plain QWidget (and the wrapper handed
-                # to us here does not survive construction), so sweep the
-                # main window's children afterwards instead.
-                self._manager._schedule_group_window_adoption()
+        if event.type() in (QEvent.Type.ChildAdded,
+                            QEvent.Type.ChildRemoved,
+                            QEvent.Type.WindowTitleChange):
+            # A dock dropped onto a floating dock makes Qt move both into a
+            # new floating group window (a main window child), which needs
+            # the same decorations as a floating dock. Identifying it must
+            # wait until construction completes: ChildAdded fires from the
+            # base-class constructor, where the child still reports itself
+            # as a plain QWidget (and the wrapper handed to us here does not
+            # survive construction), so sweep the main window's children
+            # afterwards instead. The sweep also keeps group window titles
+            # up to date when tabs come and go or Qt retitles the window
+            # after the active tab.
+            self._manager._schedule_group_window_adoption()
             return False
         if event.type() in (QEvent.Type.WinIdChange,
                             QEvent.Type.WindowStateChange,
@@ -255,6 +257,23 @@ class DockManager(object):
         except RuntimeError:
             return  # C++ object deleted
         self._apply_floating_decorations(w)
+        if not isinstance(w, QDockWidget):
+            self._update_group_window_title(w)
+
+    def _update_group_window_title(self, gw):
+        # Qt titles a group window after its active dock; show every
+        # contained tab instead, in tab bar order where available.
+        try:
+            tab_bar = gw.findChild(QTabBar)
+            if tab_bar is not None and tab_bar.count() > 0:
+                titles = [tab_bar.tabText(i) for i in range(tab_bar.count())]
+            else:
+                titles = [d.windowTitle() for d in gw.findChildren(QDockWidget)]
+            title = ', '.join(t for t in titles if t)
+            if title and gw.windowTitle() != title:
+                gw.setWindowTitle(title)
+        except RuntimeError:
+            pass
 
     def _apply_floating_decorations(self, dock):
         # Give floating docks and dock group windows a native title bar with
