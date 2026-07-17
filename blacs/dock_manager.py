@@ -65,12 +65,25 @@ class _FloatingDockWatcher(QObject):
         QObject.__init__(self)
         self._manager = manager
 
-    def eventFilter(self, dock, event):
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.ChildAdded:
+            child = event.child()
+            if child is not None and child.isWidgetType():
+                # A dock dropped onto a floating dock makes Qt move both into
+                # a new floating group window (a main window child), which
+                # needs the same decorations as a floating dock. Identifying
+                # it must wait until construction completes: ChildAdded fires
+                # from the base-class constructor, where the child still
+                # reports itself as a plain QWidget (and the wrapper handed
+                # to us here does not survive construction), so sweep the
+                # main window's children afterwards instead.
+                self._manager._schedule_group_window_adoption()
+            return False
         if event.type() in (QEvent.Type.WinIdChange,
                             QEvent.Type.WindowStateChange,
                             QEvent.Type.WindowActivate,
                             QEvent.Type.Show):
-            QTimer.singleShot(0, lambda: self._manager._reapply_decorations(dock))
+            QTimer.singleShot(0, lambda: self._manager._reapply_decorations(obj))
         return False
 
 class DockManager(object):
@@ -80,7 +93,11 @@ class DockManager(object):
         self.main_window = main_window
         self.docks = {}  # maps widget -> QDockWidget
         self._tab_bar = MockTabBar(main_window)
+        self._adopt_pending = False
         self._floating_watcher = _FloatingDockWatcher(self)
+        # Watch the main window's ChildAdded events for the group windows Qt
+        # creates when a dock is dropped onto a floating dock
+        main_window.installEventFilter(self._floating_watcher)
 
     def addTab(self, widget, title):
         dock = QDockWidget(title, self.main_window)
@@ -152,22 +169,43 @@ class DockManager(object):
     def refresh_floating_docks(self):
         for dock in list(self.docks.values()):
             self._reapply_decorations(dock)
+        # Sweep group windows too, e.g. ones recreated by restoreState()
+        self._adopt_group_windows()
 
-    def _reapply_decorations(self, dock):
+    def _schedule_group_window_adoption(self):
+        if not self._adopt_pending:
+            self._adopt_pending = True
+            QTimer.singleShot(0, self._adopt_group_windows)
+
+    def _adopt_group_windows(self):
+        self._adopt_pending = False
+        for child in self.main_window.children():
+            if (not child.isWidgetType()
+                    or child.metaObject().className() != 'QDockWidgetGroupWindow'):
+                continue
+            if not child.property('_blacs_decorated_group'):
+                child.setProperty('_blacs_decorated_group', True)
+                child.installEventFilter(self._floating_watcher)
+            self._reapply_decorations(child)
+
+    def _reapply_decorations(self, w):
+        if w is self.main_window:
+            return
         try:
-            if not dock.isFloating() or not dock.isVisible() or dock.isMinimized():
+            floating = w.isFloating() if isinstance(w, QDockWidget) else w.isWindow()
+            if not floating or not w.isVisible() or w.isMinimized():
                 # Repairing while minimized would recreate the native window
                 # and could pull it out of the taskbar; the Show /
                 # WindowStateChange on restore triggers the repair instead.
                 return
         except RuntimeError:
-            return  # dock C++ object deleted
-        self._apply_floating_decorations(dock)
+            return  # C++ object deleted
+        self._apply_floating_decorations(w)
 
     def _apply_floating_decorations(self, dock):
-        # Give floating docks a native title bar with minimize/maximize
-        # buttons. Skip if already applied: setWindowFlags() recreates the
-        # native window, which would abort an in-progress drag.
+        # Give floating docks and dock group windows a native title bar with
+        # minimize/maximize buttons. Skip if already applied: setWindowFlags()
+        # recreates the native window, which would abort an in-progress drag.
         if not (dock.windowFlags() & Qt.WindowMaximizeButtonHint):
             dock.setWindowFlags(
                 Qt.CustomizeWindowHint
@@ -181,10 +219,10 @@ class DockManager(object):
         self._release_native_owner(dock)
 
     def _release_native_owner(self, dock):
-        # A floating dock is natively an owned window: always above its
-        # owner, no taskbar button, and it minimizes to the desktop corner.
-        # Give it its own (grouped) taskbar entry and let the main window
-        # rise above it by clearing the owner.
+        # A floating dock or dock group window is natively an owned window:
+        # always above its owner, no taskbar button, and it minimizes to the
+        # desktop corner. Give it its own (grouped) taskbar entry and let the
+        # main window rise above it by clearing the owner.
         if platform.system() != 'Windows':
             return
         hwnd = int(dock.winId())
