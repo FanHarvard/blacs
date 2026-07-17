@@ -35,11 +35,13 @@ if platform.system() == 'Windows':
     MF_UNCHECKED = 0x0
     # Custom system-menu IDs must stay below 0xF000 to avoid the SC_* range
     ID_ALWAYS_ON_TOP = 0x1000
+    WS_EX_TOPMOST = 0x8
     HWND_TOPMOST = -1
     HWND_NOTOPMOST = -2
     SWP_NOSIZE = 0x1
     SWP_NOMOVE = 0x2
     SWP_NOACTIVATE = 0x10
+    GW_OWNER = 4
 
     _user32 = ctypes.WinDLL('user32', use_last_error=True)
     # On 32-bit Windows the *Ptr functions are macros, not exports
@@ -65,6 +67,8 @@ if platform.system() == 'Windows':
                                      ctypes.c_int, ctypes.c_int,
                                      ctypes.c_int, ctypes.c_int,
                                      wintypes.UINT]
+    _user32.GetWindow.restype = wintypes.HWND
+    _user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
 
     class _SysMenuFilter(QAbstractNativeEventFilter):
         """Handles the custom "Always on top" system menu item of decorated
@@ -248,6 +252,11 @@ class DockManager(object):
         if w is self.main_window:
             return
         try:
+            if not isinstance(w, QDockWidget) and not w.findChildren(QDockWidget):
+                # Qt parks emptied group windows hidden for reuse; decorating
+                # (and in particular re-showing) one would resurrect it as a
+                # phantom empty window.
+                return
             floating = w.isFloating() if isinstance(w, QDockWidget) else w.isWindow()
             if not floating or not w.isVisible() or w.isMinimized():
                 # Repairing while minimized would recreate the native window
@@ -262,13 +271,18 @@ class DockManager(object):
 
     def _update_group_window_title(self, gw):
         # Qt titles a group window after its active dock; show every
-        # contained tab instead, in tab bar order where available.
+        # contained tab instead, in tab bar order where available. With fewer
+        # than two docks Qt's own title is already right, and not fighting
+        # over it lets the window settle.
         try:
+            docks = gw.findChildren(QDockWidget)
+            if len(docks) < 2:
+                return
             tab_bar = gw.findChild(QTabBar)
             if tab_bar is not None and tab_bar.count() > 0:
                 titles = [tab_bar.tabText(i) for i in range(tab_bar.count())]
             else:
-                titles = [d.windowTitle() for d in gw.findChildren(QDockWidget)]
+                titles = [d.windowTitle() for d in docks]
             title = ', '.join(t for t in titles if t)
             if title and gw.windowTitle() != title:
                 gw.setWindowTitle(title)
@@ -298,22 +312,33 @@ class DockManager(object):
         # main window rise above it by clearing the owner.
         if platform.system() != 'Windows':
             return
+        # Every write below is guarded by a read: reapplying to an already
+        # correct window must be a pure read, or the events the writes
+        # generate would keep scheduling further sweeps and give Qt fresh
+        # occasions to fight over the window title.
         hwnd = int(dock.winId())
         exstyle = _GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
-        _SetWindowLongPtrW(hwnd, GWL_EXSTYLE, exstyle | WS_EX_APPWINDOW)
-        _SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0)
+        if not exstyle & WS_EX_APPWINDOW:
+            _SetWindowLongPtrW(hwnd, GWL_EXSTYLE, exstyle | WS_EX_APPWINDOW)
+        if _user32.GetWindow(wintypes.HWND(hwnd), GW_OWNER):
+            _SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0)
         # Add an "Always on top" toggle to the native system menu (the menu
-        # is recreated with the native window, so re-add each time), and
+        # is recreated with the native window, so re-add if absent), and
         # re-assert the topmost state, which is also lost on recreation.
         menu = _user32.GetSystemMenu(wintypes.HWND(hwnd), False)
-        if menu and _user32.GetMenuState(menu, ID_ALWAYS_ON_TOP, MF_BYCOMMAND) == 0xFFFFFFFF:
-            _user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
-            _user32.AppendMenuW(menu, MF_STRING, ID_ALWAYS_ON_TOP, "Always on top")
-        on_top = bool(dock.property('_blacs_always_on_top'))
-        _user32.SetWindowPos(wintypes.HWND(hwnd),
-                             wintypes.HWND(HWND_TOPMOST if on_top else HWND_NOTOPMOST),
-                             0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        state = None
         if menu:
+            state = _user32.GetMenuState(menu, ID_ALWAYS_ON_TOP, MF_BYCOMMAND)
+            if state == 0xFFFFFFFF:
+                _user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+                _user32.AppendMenuW(menu, MF_STRING, ID_ALWAYS_ON_TOP, "Always on top")
+                state = MF_UNCHECKED
+        on_top = bool(dock.property('_blacs_always_on_top'))
+        if bool(exstyle & WS_EX_TOPMOST) != on_top:
+            _user32.SetWindowPos(wintypes.HWND(hwnd),
+                                 wintypes.HWND(HWND_TOPMOST if on_top else HWND_NOTOPMOST),
+                                 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        if menu and bool(state & MF_CHECKED) != on_top:
             _user32.CheckMenuItem(menu, ID_ALWAYS_ON_TOP,
                                   MF_BYCOMMAND | (MF_CHECKED if on_top else MF_UNCHECKED))
 
