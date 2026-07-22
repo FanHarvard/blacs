@@ -117,9 +117,18 @@ class _FloatingDockWatcher(QObject):
         self._manager = manager
 
     def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.WindowTitleChange:
+            # Qt retitles a group window after its active dock; put the
+            # combined title back, deferred and coalesced per window:
+            # mutating the window during the event dispatch is not safe
+            # while Qt tears group windows down during docking operations.
+            if (obj.property('_blacs_decorated_group')
+                    and not obj.property('_blacs_title_pending')):
+                obj.setProperty('_blacs_title_pending', True)
+                QTimer.singleShot(0, lambda: self._manager._deferred_title_update(obj))
+            return False
         if event.type() in (QEvent.Type.ChildAdded,
-                            QEvent.Type.ChildRemoved,
-                            QEvent.Type.WindowTitleChange):
+                            QEvent.Type.ChildRemoved):
             # A dock dropped onto a floating dock makes Qt move both into a
             # new floating group window (a main window child), which needs
             # the same decorations as a floating dock. Identifying it must
@@ -128,8 +137,7 @@ class _FloatingDockWatcher(QObject):
             # as a plain QWidget (and the wrapper handed to us here does not
             # survive construction), so sweep the main window's children
             # afterwards instead. The sweep also keeps group window titles
-            # up to date when tabs come and go or Qt retitles the window
-            # after the active tab.
+            # up to date when tabs come and go.
             self._manager._schedule_group_window_adoption()
             return False
         if event.type() in (QEvent.Type.WinIdChange,
@@ -269,6 +277,13 @@ class DockManager(object):
         if not isinstance(w, QDockWidget):
             self._update_group_window_title(w)
 
+    def _deferred_title_update(self, gw):
+        try:
+            gw.setProperty('_blacs_title_pending', False)
+        except RuntimeError:
+            return  # C++ object deleted
+        self._update_group_window_title(gw)
+
     def _update_group_window_title(self, gw):
         # Qt titles a group window after its active dock; show every
         # contained tab instead, in tab bar order where available. With fewer
@@ -279,9 +294,11 @@ class DockManager(object):
             if len(docks) < 2:
                 return
             tab_bar = gw.findChild(QTabBar)
-            if tab_bar is not None and tab_bar.count() > 0:
+            if tab_bar is not None and tab_bar.count() == len(docks):
                 titles = [tab_bar.tabText(i) for i in range(tab_bar.count())]
             else:
+                # Mid-transition the tab bar lags the dock set; dock order is
+                # always truthful
                 titles = [d.windowTitle() for d in docks]
             title = ', '.join(t for t in titles if t)
             if title and gw.windowTitle() != title:
