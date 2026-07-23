@@ -27,6 +27,7 @@ splash = Splash(os.path.join(os.path.dirname(__file__), 'blacs.svg'))
 splash.show()
 
 splash.update_text('importing standard library modules')
+import faulthandler
 import subprocess
 import sys
 import time
@@ -80,6 +81,15 @@ process_tree.zlock_client.set_process_name('BLACS')
 # Setup logging
 logger = setup_logging('BLACS')
 labscript_utils.excepthook.set_logger(logger)
+
+# Dump the Python-side stack of native crashes next to the BLACS log
+for handler in logger.handlers:
+    if hasattr(handler, 'baseFilename'):
+        _faulthandler_file = open(
+            os.path.join(os.path.dirname(handler.baseFilename), 'BLACS_faulthandler.log'),
+            'a')
+        faulthandler.enable(_faulthandler_file)
+        break
 
 logger.info(f'Python version {sys.version}')
 logger.info(f'Platform: {sys.platform}')

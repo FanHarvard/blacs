@@ -28,6 +28,7 @@ if platform.system() == 'Windows':
     GWLP_HWNDPARENT = -8
 
     WM_SYSCOMMAND = 0x0112
+    WM_SETTEXT = 0x000C
     MF_STRING = 0x0
     MF_SEPARATOR = 0x800
     MF_BYCOMMAND = 0x0
@@ -69,6 +70,8 @@ if platform.system() == 'Windows':
                                      wintypes.UINT]
     _user32.GetWindow.restype = wintypes.HWND
     _user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    _user32.IsWindow.restype = wintypes.BOOL
+    _user32.IsWindow.argtypes = [wintypes.HWND]
 
     class _SysMenuFilter(QAbstractNativeEventFilter):
         """Handles the custom "Always on top" system menu item of decorated
@@ -83,6 +86,15 @@ if platform.system() == 'Windows':
                 if msg.message == WM_SYSCOMMAND and msg.wParam == ID_ALWAYS_ON_TOP:
                     self._manager._toggle_always_on_top(int(msg.hWnd))
                     return True, 0
+                if msg.message == WM_SETTEXT and msg.hWnd and msg.lParam:
+                    # Qt keeps retitling group windows after their active
+                    # dock; block foreign titles from reaching the native
+                    # title bar of registered group windows so it cannot
+                    # flicker. Our own combined title passes through.
+                    registered = self._manager._group_titles.get(int(msg.hWnd))
+                    if (registered is not None
+                            and ctypes.wstring_at(msg.lParam) != registered):
+                        return True, 0
             return False, 0
 
 class MockTabBar(object):
@@ -90,8 +102,13 @@ class MockTabBar(object):
         self.main_window = main_window
 
     def setTabIcon(self, dock_widget, icon):
-        if dock_widget is not None:
-            dock_widget.setWindowIcon(icon)
+        if dock_widget is None:
+            return
+        # BLACS re-sets tab icons on every state update; identical icons
+        # need not generate window events
+        if icon.cacheKey() == dock_widget.windowIcon().cacheKey():
+            return
+        dock_widget.setWindowIcon(icon)
 
     def setTabTextColor(self, dock_widget, color):
         if dock_widget is None:
@@ -155,6 +172,7 @@ class DockManager(object):
         self.docks = {}  # maps widget -> QDockWidget
         self._tab_bar = MockTabBar(main_window)
         self._adopt_pending = False
+        self._group_titles = {}  # hwnd (int) -> combined group window title
         self._floating_watcher = _FloatingDockWatcher(self)
         # Watch the main window's ChildAdded events for the group windows Qt
         # creates when a dock is dropped onto a floating dock
@@ -240,12 +258,26 @@ class DockManager(object):
         # Sweep group windows too, e.g. ones recreated by restoreState()
         self._adopt_group_windows()
 
+    def _input_settled(self):
+        # Dock transitions happen during drags: never mutate ephemeral
+        # group windows while a mouse button is down, or deferred work can
+        # interleave with Qt dismantling a group window mid-drag (native
+        # crash in QtCore observed).
+        app = QApplication.instance()
+        return app is None or app.mouseButtons() == Qt.NoButton
+
     def _schedule_group_window_adoption(self):
         if not self._adopt_pending:
             self._adopt_pending = True
             QTimer.singleShot(0, self._adopt_group_windows)
 
     def _adopt_group_windows(self):
+        if not self._input_settled():
+            # Keep the pending flag set so new requests coalesce into the
+            # rescheduled run
+            self._adopt_pending = True
+            QTimer.singleShot(150, self._adopt_group_windows)
+            return
         self._adopt_pending = False
         for child in self.main_window.children():
             if (not child.isWidgetType()
@@ -258,6 +290,9 @@ class DockManager(object):
 
     def _reapply_decorations(self, w):
         if w is self.main_window:
+            return
+        if not self._input_settled():
+            QTimer.singleShot(150, lambda: self._reapply_decorations(w))
             return
         try:
             if not isinstance(w, QDockWidget) and not w.findChildren(QDockWidget):
@@ -278,6 +313,11 @@ class DockManager(object):
             self._update_group_window_title(w)
 
     def _deferred_title_update(self, gw):
+        if not self._input_settled():
+            # Leave _blacs_title_pending set so further title changes keep
+            # coalescing into the rescheduled run
+            QTimer.singleShot(150, lambda: self._deferred_title_update(gw))
+            return
         try:
             gw.setProperty('_blacs_title_pending', False)
         except RuntimeError:
@@ -301,7 +341,20 @@ class DockManager(object):
                 # always truthful
                 titles = [d.windowTitle() for d in docks]
             title = ', '.join(t for t in titles if t)
-            if title and gw.windowTitle() != title:
+            if not title:
+                return
+            if platform.system() == 'Windows':
+                # Register the combined title so the native event filter can
+                # block foreign WM_SETTEXTs (see _SysMenuFilter). Refresh
+                # even when the title is already right: the native window
+                # (and so the hwnd) may have been recreated. Registering
+                # before setWindowTitle() ensures our own write is never the
+                # one blocked.
+                self._group_titles[int(gw.winId())] = title
+                for hwnd in list(self._group_titles):
+                    if not _user32.IsWindow(wintypes.HWND(hwnd)):
+                        del self._group_titles[hwnd]
+            if gw.windowTitle() != title:
                 gw.setWindowTitle(title)
         except RuntimeError:
             pass
