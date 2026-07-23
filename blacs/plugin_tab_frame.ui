@@ -34,7 +34,7 @@
    </property>
    <item>
     <widget class="QWidget" name="tab_header" native="true">
-     <layout class="QHBoxLayout" name="horizontalLayout" stretch="1">
+     <layout class="QHBoxLayout" name="horizontalLayout" stretch="0,1">
       <property name="spacing">
        <number>6</number>
       </property>
@@ -50,6 +50,28 @@
       <property name="bottomMargin">
        <number>3</number>
       </property>
+     <item>
+      <widget class="QLabel" name="state_icon">
+       <property name="minimumSize">
+        <size>
+         <width>20</width>
+         <height>20</height>
+        </size>
+       </property>
+       <property name="maximumSize">
+        <size>
+         <width>20</width>
+         <height>20</height>
+        </size>
+       </property>
+       <property name="text">
+        <string/>
+       </property>
+       <property name="alignment">
+        <set>Qt::AlignCenter</set>
+       </property>
+      </widget>
+     </item>
      <item>
       <widget class="QLabel" name="device_name">
        <property name="sizePolicy">

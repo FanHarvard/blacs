@@ -316,6 +316,9 @@ class Tab(object):
         # Add the tab to the notebook
         self.notebook.addTab(self._ui,self.device_name)
         self._ui.show()
+        # Show the initial state icon; until now the tab was not yet in the
+        # notebook, so earlier calls returned without painting it
+        self.set_tab_icon_and_colour()
     
     def _get_remote_configuration(self):
         # Create and return zprocess remote process client, if the device is configured
@@ -438,6 +441,9 @@ class Tab(object):
             icon = QIcon(self._tab_icon)
             self.notebook.tabBar().setTabIcon(currentpage, icon)
             self.notebook.tabBar().setTabTextColor(currentpage, self._tab_text_colour)
+            state_icon = getattr(self._ui, 'state_icon', None)
+            if state_icon is not None:
+                state_icon.setPixmap(icon.pixmap(16, 16))
     
     def get_tab_layout(self):
         return self._layout
@@ -990,6 +996,9 @@ class PluginTab(object):
             icon = QIcon(self._tab_icon)
             self.notebook.tabBar().setTabIcon(currentpage, icon)
             self.notebook.tabBar().setTabTextColor(currentpage, QColor(self._tab_text_colour))
+            state_icon = getattr(self._ui, 'state_icon', None)
+            if state_icon is not None:
+                state_icon.setPixmap(icon.pixmap(16, 16))
 
     @property
     def tab_name(self):
