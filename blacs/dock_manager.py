@@ -269,6 +269,26 @@ class DockManager(object):
         self._adopt_group_windows()
         self._schedule_tab_icon_resync()
 
+    def floating_windows(self):
+        """All docked-out windows: floating docks and non-empty dock group
+        windows, as (title, widget) pairs."""
+        result = []
+        for dock in list(self.docks.values()):
+            try:
+                if dock.isFloating() and dock.isVisible():
+                    result.append((dock.windowTitle(), dock))
+            except RuntimeError:
+                continue
+        for child in self.main_window.children():
+            if (child.isWidgetType()
+                    and child.metaObject().className() == 'QDockWidgetGroupWindow'):
+                try:
+                    if child.isVisible() and child.findChildren(QDockWidget):
+                        result.append((child.windowTitle(), child))
+                except RuntimeError:
+                    continue
+        return result
+
     def _schedule_tab_icon_resync(self):
         if not self._icon_resync_pending:
             self._icon_resync_pending = True

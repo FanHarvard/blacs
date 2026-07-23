@@ -635,6 +635,24 @@ class BLACS(object):
         else:
             self.ui.menubar.addMenu(tabs_menu)
 
+        # Add "Windows" menu listing docked-out windows, to the right of "Tabs"
+        windows_menu = QMenu("Windows", self.ui)
+        def populate_windows_menu():
+            windows_menu.clear()
+            entries = self.dock_manager.floating_windows()
+            if not entries:
+                action = windows_menu.addAction('No floating windows')
+                action.setEnabled(False)
+                return
+            for title, window in entries:
+                windows_menu.addAction(
+                    title, lambda window=window: self.raise_floating_window(window))
+        windows_menu.aboutToShow.connect(populate_windows_menu)
+        if next_action is not None:
+            self.ui.menubar.insertMenu(next_action, windows_menu)
+        else:
+            self.ui.menubar.addMenu(windows_menu)
+
         # Connect menu actions
         self.ui.actionOpenPreferences.triggered.connect(self.on_open_preferences)
         self.ui.actionSave.triggered.connect(self.on_save_front_panel)
@@ -787,6 +805,15 @@ class BLACS(object):
         else:
             # Fallback to tabifying all docks together (like the original single notebook)
             self.dock_manager.tabify_all_docks()
+
+    def raise_floating_window(self, window):
+        try:
+            if window.isMinimized():
+                window.showNormal()
+            window.raise_()
+            window.activateWindow()
+        except RuntimeError:
+            pass
 
     def on_save_layout(self, *args, **kwargs):
         from qtutils.qt.QtWidgets import QFileDialog, QMessageBox
