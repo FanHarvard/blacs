@@ -104,6 +104,10 @@ class MockTabBar(object):
     def setTabIcon(self, dock_widget, icon):
         if dock_widget is None:
             return
+        # The window icon doubles as the stored state icon, from which
+        # freshly created tabs are re-synced (and it shows in the native
+        # title bar of floating docks)
+        dock_widget.setWindowIcon(icon)
         # Show the state icon on the tab displaying this dock, like the old
         # QTabWidget based layout did
         for tab_bar in self.main_window.findChildren(QTabBar):
@@ -111,8 +115,6 @@ class MockTabBar(object):
                 if tab_bar.tabText(index) == dock_widget.windowTitle():
                     tab_bar.setTabIcon(index, icon)
                     return
-        # Not on any tab bar (e.g. floating alone): show it on the window
-        dock_widget.setWindowIcon(icon)
 
     def setTabTextColor(self, dock_widget, color):
         if dock_widget is None:
@@ -176,6 +178,7 @@ class DockManager(object):
         self.docks = {}  # maps widget -> QDockWidget
         self._tab_bar = MockTabBar(main_window)
         self._adopt_pending = False
+        self._icon_resync_pending = False
         self._group_titles = {}  # hwnd (int) -> combined group window title
         self._floating_watcher = _FloatingDockWatcher(self)
         # Watch the main window's ChildAdded events for the group windows Qt
@@ -255,12 +258,43 @@ class DockManager(object):
         # get their decorations once they first become visible.
         if visible and dock.isFloating():
             self._reapply_decorations(dock)
+        # Tabifying/untabifying/tab switches all land here: give any freshly
+        # created tabs their state icons back
+        self._schedule_tab_icon_resync()
 
     def refresh_floating_docks(self):
         for dock in list(self.docks.values()):
             self._reapply_decorations(dock)
         # Sweep group windows too, e.g. ones recreated by restoreState()
         self._adopt_group_windows()
+        self._schedule_tab_icon_resync()
+
+    def _schedule_tab_icon_resync(self):
+        if not self._icon_resync_pending:
+            self._icon_resync_pending = True
+            QTimer.singleShot(0, self._resync_tab_icons)
+
+    def _resync_tab_icons(self):
+        if not self._input_settled():
+            QTimer.singleShot(150, self._resync_tab_icons)
+            return
+        self._icon_resync_pending = False
+        # Tabs created after tabify/drag start out iconless; fill empty tab
+        # icons from the state icons stored on the docks. The isNull guard
+        # keeps this write-free at steady state.
+        docks_by_title = {}
+        for dock in list(self.docks.values()):
+            try:
+                if not dock.windowIcon().isNull():
+                    docks_by_title[dock.windowTitle()] = dock
+            except RuntimeError:
+                continue
+        for tab_bar in self.main_window.findChildren(QTabBar):
+            for index in range(tab_bar.count()):
+                if tab_bar.tabIcon(index).isNull():
+                    dock = docks_by_title.get(tab_bar.tabText(index))
+                    if dock is not None:
+                        tab_bar.setTabIcon(index, dock.windowIcon())
 
     def _input_settled(self):
         # Dock transitions happen during drags: never mutate ephemeral
@@ -291,6 +325,8 @@ class DockManager(object):
                 child.setProperty('_blacs_decorated_group', True)
                 child.installEventFilter(self._floating_watcher)
             self._reapply_decorations(child)
+        # Group windows get their own tab bars; fill in any missing icons
+        self._schedule_tab_icon_resync()
 
     def _reapply_decorations(self, w):
         if w is self.main_window:
