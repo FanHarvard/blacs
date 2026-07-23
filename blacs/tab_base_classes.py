@@ -277,6 +277,15 @@ class Tab(object):
             "<b>%s</b> [conn: %s]" % (str(self.device_name), conn_str)
         )
         elide_label(self._ui.device_name, self._ui.horizontalLayout, Qt.ElideRight)
+        # The elide container reports a zero width hint so it can shrink for
+        # elision; cap its growth at the title's natural width so the title
+        # stays centered right next to the state icon instead of absorbing
+        # spare header width.
+        header = self._ui.horizontalLayout.parentWidget()
+        w = self._ui.device_name
+        while w.parentWidget() is not header:
+            w = w.parentWidget()
+        w.setMaximumWidth(self._ui.device_name.sizeHint().width() + 20)
         elide_label(self._ui.state_label, self._ui.state_label_layout, Qt.ElideRight)
 
         # Insert an OutputBox into the splitter, initially hidden:
@@ -970,6 +979,15 @@ class PluginTab(object):
 
         self._ui.device_name.setText("<b>%s</b> [Plugin]" % (str(self.tab_name)))
         elide_label(self._ui.device_name, self._ui.horizontalLayout, Qt.ElideRight)
+        # The elide container reports a zero width hint so it can shrink for
+        # elision; cap its growth at the title's natural width so the title
+        # stays centered right next to the state icon instead of absorbing
+        # spare header width.
+        header = self._ui.horizontalLayout.parentWidget()
+        w = self._ui.device_name
+        while w.parentWidget() is not header:
+            w = w.parentWidget()
+        w.setMaximumWidth(self._ui.device_name.sizeHint().width() + 20)
 
         # Add the tab to the notebook
         self.notebook.addTab(self._ui, self.tab_name)
