@@ -104,10 +104,14 @@ class MockTabBar(object):
     def setTabIcon(self, dock_widget, icon):
         if dock_widget is None:
             return
-        # BLACS re-sets tab icons on every state update; identical icons
-        # need not generate window events
-        if icon.cacheKey() == dock_widget.windowIcon().cacheKey():
-            return
+        # Show the state icon on the tab displaying this dock, like the old
+        # QTabWidget based layout did
+        for tab_bar in self.main_window.findChildren(QTabBar):
+            for index in range(tab_bar.count()):
+                if tab_bar.tabText(index) == dock_widget.windowTitle():
+                    tab_bar.setTabIcon(index, icon)
+                    return
+        # Not on any tab bar (e.g. floating alone): show it on the window
         dock_widget.setWindowIcon(icon)
 
     def setTabTextColor(self, dock_widget, color):
