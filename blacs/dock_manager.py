@@ -248,13 +248,13 @@ class DockManager(object):
 
     def _on_top_level_changed(self, dock, floating):
         if floating and dock.isVisible():
-            self._apply_floating_decorations(dock)
+            self._reapply_decorations(dock)
 
     def _on_visibility_changed(self, dock, visible):
         # Docks restored as floating while the main window was still hidden
         # get their decorations once they first become visible.
         if visible and dock.isFloating():
-            self._apply_floating_decorations(dock)
+            self._reapply_decorations(dock)
 
     def refresh_floating_docks(self):
         for dock in list(self.docks.values()):

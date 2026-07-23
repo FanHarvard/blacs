@@ -82,14 +82,24 @@ process_tree.zlock_client.set_process_name('BLACS')
 logger = setup_logging('BLACS')
 labscript_utils.excepthook.set_logger(logger)
 
-# Dump the Python-side stack of native crashes next to the BLACS log
-for handler in logger.handlers:
-    if hasattr(handler, 'baseFilename'):
-        _faulthandler_file = open(
-            os.path.join(os.path.dirname(handler.baseFilename), 'BLACS_faulthandler.log'),
-            'a')
-        faulthandler.enable(_faulthandler_file)
-        break
+# Dump the Python-side stack of native crashes next to the BLACS log. The
+# file handler may live on an ancestor logger, so walk up to the root.
+_faulthandler_dir = None
+_search_logger = logger
+while _search_logger is not None and _faulthandler_dir is None:
+    for handler in _search_logger.handlers:
+        if hasattr(handler, 'baseFilename'):
+            _faulthandler_dir = os.path.dirname(handler.baseFilename)
+            break
+    _search_logger = _search_logger.parent
+if _faulthandler_dir is None:
+    _default_log_dir = Path.home() / 'labscript-suite' / 'logs'
+    if _default_log_dir.is_dir():
+        _faulthandler_dir = str(_default_log_dir)
+if _faulthandler_dir is not None:
+    _faulthandler_file = open(
+        os.path.join(_faulthandler_dir, 'BLACS_faulthandler.log'), 'a')
+    faulthandler.enable(_faulthandler_file)
 
 logger.info(f'Python version {sys.version}')
 logger.info(f'Platform: {sys.platform}')
