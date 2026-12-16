@@ -201,7 +201,8 @@ class Plugin(object):
     def _stylesheet_targets(self):
         # The device tabs live in dock widgets, which are children of the main
         # window and not of its central widget. The main window itself is
-        # left without a style sheet (the fonts plugin uses it).
+        # left without a style sheet. The fonts plugin appends its font size
+        # rule to these style sheets again after they are replaced here.
         ui = self.BLACS['ui']
         return [ui.centralwidget] + ui.findChildren(QtWidgets.QDockWidget)
         

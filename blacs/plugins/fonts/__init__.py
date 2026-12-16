@@ -11,8 +11,9 @@
 #                                                                   #
 #####################################################################
 import logging
+import re
 
-from qtutils.qt.QtCore import Qt
+from qtutils.qt.QtCore import QEvent, QObject, Qt, QTimer
 from qtutils.qt.QtGui import QFont, QFontInfo
 from qtutils.qt.QtWidgets import (
     QApplication,
@@ -22,6 +23,7 @@ from qtutils.qt.QtWidgets import (
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
+    QDockWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -33,6 +35,17 @@ logger = logging.getLogger('BLACS.plugin.%s'%module)
 # Set by Plugin.plugin_setup_complete so that the Setting page can list the
 # currently existing tabs
 PLUGIN = None
+
+# The font size rule is appended to the style sheets of the central widget and
+# of each dock between these markers, so that it can be found and replaced
+BLOCK_START = '/* BLACS fonts plugin: start */'
+BLOCK_END = '/* BLACS fonts plugin: end */'
+_BLOCK_RE = re.compile(r'\n?' + re.escape(BLOCK_START) + r'.*?' + re.escape(BLOCK_END), re.DOTALL)
+
+
+def without_block(stylesheet):
+    """A style sheet with the font size rule of this plugin removed"""
+    return _BLOCK_RE.sub('', stylesheet)
 
 
 def pixel_size(font):
@@ -46,11 +59,17 @@ class Plugin(object):
     """Font sizes, in pixels, of the whole application and of each tab. Only the
     size is changed: the family stays the suite font set by setup_application().
 
-    The sizes are applied with style sheet rules on the main window and on the
-    tabs: below a widget with a style sheet (the theme plugin sets one on the
-    central widget and on each dock), QWidget.setFont() and
-    QApplication.setFont() do not reach the child widgets. The application
-    font is set too, for windows outside the main window."""
+    The sizes are applied with style sheet rules: below a widget with a style
+    sheet (the theme plugin sets one on the central widget and on each dock),
+    QWidget.setFont() and QApplication.setFont() do not reach the child
+    widgets. The default size rule is appended to the style sheet of the
+    central widget and of each dock, after the theme plugin's rules, so that
+    it also overrides the font size the theme gives the digital outputs. It
+    is re-appended whenever another plugin replaces those style sheets. It is
+    not put on the main window itself: a style sheet change there makes BLACS
+    refresh the style of every widget in the window. Per-tab sizes are rules
+    on each tab's top-level widget. The application font is set too, for the
+    menus and for windows outside the main window."""
     def __init__(self, initial_settings):
         self.menu = None
         self.notifications = {}
@@ -58,6 +77,9 @@ class Plugin(object):
         self.initial_settings = initial_settings
         self._startup_font = None
         self._startup_pixel_size = None
+        # The rule block currently applied to the style sheet targets
+        self._block = ''
+        self._watcher = None
 
     def get_menu_class(self):
         return None
@@ -81,9 +103,7 @@ class Plugin(object):
         global PLUGIN
         PLUGIN = self
         self.BLACS = BLACS
-        # The main window style sheet as it is at startup; the font size rule
-        # is appended to it
-        self._base_stylesheet = BLACS['ui'].styleSheet()
+        self._watcher = StyleSheetWatcher(self)
         # Remember the font the application started with, so that a
         # default_size of 0 restores it
         self._startup_font = QFont(QApplication.instance().font())
@@ -109,17 +129,22 @@ class Plugin(object):
             return
         effective_default = default_size if default_size > 0 else self._startup_pixel_size
 
-        # The default size applies to the whole main window. To remove a
-        # rule, first apply one at the default size: internal editors of
-        # complex widgets (spin boxes, combo boxes) keep the last font a style
-        # sheet gave them when a font rule simply disappears, so they must be
-        # flushed to the right size before the rule is removed.
-        ui = self.BLACS['ui']
+        # The default size applies to the central widget and the docks. To
+        # remove a rule, first apply one at the default size: internal editors
+        # of complex widgets (spin boxes, combo boxes) keep the last font a
+        # style sheet gave them when a font rule simply disappears, so they
+        # must be flushed to the right size before the rule is removed.
         if default_size > 0:
-            ui.setStyleSheet(self._base_stylesheet + self._rule(default_size))
-        elif ui.styleSheet() != self._base_stylesheet:
-            ui.setStyleSheet(self._base_stylesheet + self._rule(effective_default))
-            ui.setStyleSheet(self._base_stylesheet)
+            self._block = self._make_block(default_size)
+            for widget in self._stylesheet_targets():
+                self._apply_block(widget)
+        else:
+            self._block = ''
+            flush_block = self._make_block(effective_default)
+            for widget in self._stylesheet_targets():
+                if BLOCK_START in widget.styleSheet():
+                    widget.setStyleSheet(without_block(widget.styleSheet()) + flush_block)
+                    self._apply_block(widget)
 
         # The application font, for windows outside the main window (dialogs,
         # worker terminal output). Only the size changes.
@@ -143,11 +168,66 @@ class Plugin(object):
             except Exception:
                 logger.exception('Could not set font size of tab %s', tab_name)
 
+    @staticmethod
+    def _make_block(size):
+        return '\n%s%s\n%s' % (BLOCK_START, Plugin._rule(size), BLOCK_END)
+
+    def _stylesheet_targets(self):
+        ui = self.BLACS['ui']
+        targets = [ui.centralwidget] + ui.findChildren(QDockWidget)
+        for widget in targets:
+            self._watcher.watch(widget)
+        return targets
+
+    def _apply_block(self, widget):
+        """Put the current rule block at the end of a widget's style sheet"""
+        stylesheet = widget.styleSheet()
+        wanted = without_block(stylesheet) + self._block
+        if stylesheet != wanted:
+            widget.setStyleSheet(wanted)
+
+    def reapply_block(self, widget):
+        """Called after another plugin may have replaced a widget's style sheet"""
+        try:
+            self._apply_block(widget)
+        except RuntimeError:
+            # The widget has been deleted
+            pass
+
     def get_save_data(self):
         return {}
 
     def close(self):
         pass
+
+
+class StyleSheetWatcher(QObject):
+    """Re-appends the font size rule after another plugin (the theme plugin)
+    replaces the style sheet of the central widget or of a dock"""
+    def __init__(self, plugin):
+        QObject.__init__(self)
+        self.plugin = plugin
+        self._pending = {}
+
+    def watch(self, widget):
+        if not widget.property('_blacs_fonts_watched'):
+            widget.setProperty('_blacs_fonts_watched', True)
+            widget.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.StyleChange and self.plugin._block:
+            if BLOCK_START not in obj.styleSheet() or not obj.styleSheet().endswith(BLOCK_END):
+                # Defer: do not change the style sheet while Qt is
+                # delivering the event about the previous change
+                if id(obj) not in self._pending:
+                    self._pending[id(obj)] = obj
+                    QTimer.singleShot(0, lambda key=id(obj): self._reapply(key))
+        return False
+
+    def _reapply(self, key):
+        widget = self._pending.pop(key, None)
+        if widget is not None:
+            self.plugin.reapply_block(widget)
 
 
 class SizeSpinBox(QSpinBox):
