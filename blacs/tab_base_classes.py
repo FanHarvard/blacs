@@ -25,9 +25,16 @@ import os
 from types import GeneratorType
 from bisect import insort
 
-from qtutils.qt.QtCore import Qt, QTimer
+from qtutils.qt.QtCore import Qt, QTimer, QObject, QEvent
 from qtutils.qt.QtGui import QColor, QPalette
-from qtutils.qt.QtWidgets import QLabel, QWidget, QPushButton, QApplication, QVBoxLayout
+from qtutils.qt.QtWidgets import (
+    QLabel,
+    QWidget,
+    QPushButton,
+    QApplication,
+    QVBoxLayout,
+    QSizePolicy,
+)
 
 from qtutils import inmain_decorator, inmain, inmain_later, inthread, UiLoader
 from labscript_utils.qtwidgets.outputbox import OutputBox
@@ -53,6 +60,63 @@ class Counter(object):
         return self.i
         
         
+
+class HeaderTitle(QObject):
+    """Lays out the elided device title in a tab header.
+
+    The container made by elide_label() reports a zero width hint so that it
+    can shrink for elision. Left alone, the layout would give all spare width
+    to the two expanding header spacers and the title would be elided even in
+    a wide header. So the container is made expanding with a much larger
+    stretch factor than the spacers, which takes spare width for the title
+    first, and its width is capped at the title's natural width, so that the
+    title stays centred next to the state icon and the spacers get the rest.
+    The cap is recomputed whenever the title's font changes (for example by
+    the Fonts preferences page)."""
+
+    MARGIN = 20
+    TITLE_STRETCH = 100
+
+    def __init__(self, ui):
+        QObject.__init__(self, ui)
+        self.label = ui.device_name
+        layout = ui.horizontalLayout
+        header = layout.parentWidget()
+        container = self.label
+        while container.parentWidget() is not header:
+            container = container.parentWidget()
+        self.container = container
+        policy = container.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Expanding)
+        container.setSizePolicy(policy)
+        layout.setStretchFactor(container, self.TITLE_STRETCH)
+        for name in ('header_spacer_left', 'header_spacer_right'):
+            spacer = getattr(ui, name, None)
+            if spacer is not None:
+                layout.setStretchFactor(spacer, 1)
+        self._update_pending = False
+        self.update_cap()
+        self.label.installEventFilter(self)
+
+    def update_cap(self):
+        self._update_pending = False
+        try:
+            width = self.label.sizeHint().width() + self.MARGIN
+            self.container.setMaximumWidth(width)
+        except RuntimeError:
+            # The tab was deleted before a deferred update ran
+            pass
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            # The label's own size hint is updated after the event filters
+            # have run, so measure it once the event has been handled
+            if not self._update_pending:
+                self._update_pending = True
+                QTimer.singleShot(0, self.update_cap)
+        return False
+
+
 MODE_MANUAL = 1
 MODE_TRANSITION_TO_BUFFERED = 2
 MODE_TRANSITION_TO_MANUAL = 4
@@ -426,15 +490,7 @@ class Tab(object):
             "<b>%s</b> [conn: %s]" % (str(self.device_name), conn_str)
         )
         elide_label(self._ui.device_name, self._ui.horizontalLayout, Qt.ElideRight)
-        # The elide container reports a zero width hint so it can shrink for
-        # elision; cap its growth at the title's natural width so the title
-        # stays centered right next to the state icon instead of absorbing
-        # spare header width.
-        header = self._ui.horizontalLayout.parentWidget()
-        w = self._ui.device_name
-        while w.parentWidget() is not header:
-            w = w.parentWidget()
-        w.setMaximumWidth(self._ui.device_name.sizeHint().width() + 20)
+        self._header_title = HeaderTitle(self._ui)
         elide_label(self._ui.state_label, self._ui.state_label_layout, Qt.ElideRight)
 
         # Insert an OutputBox into the splitter, initially hidden:
@@ -1221,15 +1277,7 @@ class PluginTab(object):
 
         self._ui.device_name.setText("<b>%s</b> [Plugin]" % (str(self.tab_name)))
         elide_label(self._ui.device_name, self._ui.horizontalLayout, Qt.ElideRight)
-        # The elide container reports a zero width hint so it can shrink for
-        # elision; cap its growth at the title's natural width so the title
-        # stays centered right next to the state icon instead of absorbing
-        # spare header width.
-        header = self._ui.horizontalLayout.parentWidget()
-        w = self._ui.device_name
-        while w.parentWidget() is not header:
-            w = w.parentWidget()
-        w.setMaximumWidth(self._ui.device_name.sizeHint().width() + 20)
+        self._header_title = HeaderTitle(self._ui)
 
         # Add the tab to the notebook
         self.notebook.addTab(self._ui, self.tab_name)
