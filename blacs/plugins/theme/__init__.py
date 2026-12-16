@@ -195,7 +195,15 @@ class Plugin(object):
             stylesheet_settings = self.BLACS['settings'].get_value(Setting,"stylesheet")
             if stylesheet_settings is None:
                 stylesheet_settings = default_stylesheet()
-            self.BLACS['ui'].centralwidget.setStyleSheet(self.unmodified_stylesheet + stylesheet_settings)
+            for widget in self._stylesheet_targets():
+                widget.setStyleSheet(self.unmodified_stylesheet + stylesheet_settings)
+
+    def _stylesheet_targets(self):
+        # The device tabs live in dock widgets, which are children of the main
+        # window and not of its central widget. The main window itself is
+        # left without a style sheet (the fonts plugin uses it).
+        ui = self.BLACS['ui']
+        return [ui.centralwidget] + ui.findChildren(QtWidgets.QDockWidget)
         
     def set_menu_instance(self,menu):
         self.menu = menu

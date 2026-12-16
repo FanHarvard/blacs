@@ -12,7 +12,9 @@
 #####################################################################
 import os
 import logging
+import string
 
+from qtutils.qt.QtCore import QByteArray
 from qtutils.qt.QtWidgets import QMessageBox
 
 import numpy
@@ -47,6 +49,25 @@ def eval_save_data(text, description):
     except Exception as e:
         logger.warning('Could not load %s, ignoring it: %s', description, e)
         return {}
+
+def saved_qbytearray(value):
+    """Return a QByteArray of a saved window geometry or dock layout. Upstream BLACS
+    stores the window geometry as raw bytes (an opaque numpy.void attribute); lab BLACS
+    stored it, and stores the dock layout, as a hex string, which older BLACS versions
+    can read too. Accept both."""
+    if isinstance(value, str):
+        return QByteArray.fromHex(value.encode('ascii'))
+    data = bytes(value)
+    try:
+        text = data.decode('ascii')
+    except UnicodeDecodeError:
+        return QByteArray(data)
+    if text and all(c in string.hexdigits for c in text):
+        return QByteArray.fromHex(data)
+    return QByteArray(data)
+
+def _hex_str(qbytearray):
+    return qbytearray.toHex().data().decode('ascii')
 
 class FrontPanelSettings(object):
     def __init__(self,settings_path,connection_table):
@@ -240,6 +261,10 @@ class FrontPanelSettings(object):
             visible = False
 
             for notebook_name,notebook in self.notebook.items():
+                if getattr(notebook, 'is_dock_manager', False):
+                    # Dock positions are not recorded per tab: the whole dock
+                    # layout is saved in dock_state instead
+                    continue
                 if notebook.indexOf(tab._ui) != -1:
                     current_notebook_name = notebook_name
                     page = notebook.indexOf(tab._ui)
@@ -258,6 +283,7 @@ class FrontPanelSettings(object):
         # save window data
         # Size of window
         window_data["_main_window"] = {"geometry":self.window.saveGeometry().data(),
+                                       "dock_state":_hex_str(self.window.saveState()),
                                        "_analysis":self.blacs.analysis_submission.get_save_data(),
                                        "_queue":self.blacs.queue.get_save_data(),
                                       }
@@ -386,6 +412,10 @@ class FrontPanelSettings(object):
         dataset = data_group.create_dataset("_notebook_data",data=notebook_array)
         # An opaque HDF5 type keeps the null bytes in the geometry intact
         dataset.attrs["window_geometry"] = numpy.void(window_data["_main_window"]["geometry"])
+        if "dock_state" in window_data["_main_window"]:
+            # A hex string, as lab BLACS before the upstream sync stored it, so
+            # that it can still read the dock layout
+            dataset.attrs["dock_state"] = window_data["_main_window"]["dock_state"]
         dataset.attrs['plugin_data'] = repr(plugin_data)
         dataset.attrs['analysis_data'] = repr(window_data["_main_window"]["_analysis"])
         dataset.attrs['queue_data'] = repr(window_data["_main_window"]["_queue"])

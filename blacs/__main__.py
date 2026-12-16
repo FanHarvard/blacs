@@ -49,11 +49,13 @@ from qtutils.qt.QtCore import QTimer, Qt, qVersion, QEvent, QByteArray
 from qtutils.qt.QtGui import QIcon, QColor, QPalette
 from qtutils.qt.QtWidgets import (
     QMainWindow,
+    QTabWidget,
     QToolButton,
     QMessageBox,
     QFileDialog,
     QApplication,
-    QWidget
+    QWidget,
+    QDockWidget,
 )
 from qtutils.qt import QT_ENV
 PYQT_VERSION_STR = importlib.metadata.version(QT_ENV)
@@ -111,9 +113,9 @@ logger.info('BLACS version: %s', blacs.__version__)
 
 # Connection Table Code
 from labscript_utils.connections import ConnectionTable
-#Draggable Tab Widget Code
 from labscript_utils.qtwidgets.application import setup_application
-from labscript_utils.qtwidgets.dragdroptab import DragDropTabWidget
+# Dockable device tabs
+from blacs.dock_manager import DockManager
 # Lab config code
 from labscript_utils.labconfig import LabConfig
 from labscript_profile import hostname
@@ -125,7 +127,7 @@ from blacs.queue_view import QueueView
 # Module containing hardware compatibility:
 from labscript_utils import device_registry
 # Save/restore frontpanel code
-from blacs.front_panel_settings import FrontPanelSettings, eval_save_data
+from blacs.front_panel_settings import FrontPanelSettings, eval_save_data, saved_qbytearray
 # Notifications system
 from blacs.notifications import Notifications
 # Preferences system
@@ -137,6 +139,12 @@ from blacs import BLACS_DIR
 
 
 class BLACSWindow(QMainWindow):
+
+    _startup_dock_state = None
+    _dock_sizes = None
+    _dock_ref_size = None
+    _dock_capture_pending = False
+    _dock_capture_suppressed_until = 0.0
 
     def closeEvent(self, event):
         if self.blacs.exit_complete:
@@ -169,6 +177,81 @@ class BLACSWindow(QMainWindow):
                 inmain_later(self.blacs.on_save_exit)
 
             QTimer.singleShot(100,self.close)
+
+    def resizeEvent(self, event):
+        # While the window is being realised at startup, maximize and DPI
+        # scaling arrive as resize events after show(); re-apply the saved
+        # dock layout so it is laid out against the final geometry.
+        if self._startup_dock_state is not None:
+            self.restoreState(self._startup_dock_state)
+        elif self._dock_sizes and self._dock_ref_size is not None:
+            # Scale docks with the window so the dock/central proportions
+            # survive maximizing and un-maximizing, rather than all extra
+            # width going to the central widget. Sizes come from the last
+            # deferred capture: by the time this handler runs the docks have
+            # already been re-laid-out for the new window size, and docks
+            # behind the current tab report stale geometry, so live sizes
+            # cannot be used. Heights are left alone: Qt already scales
+            # stacked docks proportionally in the vertical direction.
+            new, ref = event.size(), self._dock_ref_size
+            try:
+                docks = [d for d in self._dock_sizes
+                         if not d.isFloating() and not d.isHidden()]
+            except RuntimeError:
+                # A dock has been deleted since the last capture
+                docks = []
+                self._dock_sizes = None
+            if docks and ref.width() > 0:
+                # Always re-assert the target widths, even at scale 1.0: the
+                # current layout may have been distorted by minimum-size
+                # clamping at a smaller window size, and the stored baseline
+                # is deliberately not updated by window-driven relayouts.
+                scale = new.width() / ref.width()
+                self.resizeDocks(
+                    docks,
+                    [round(self._dock_sizes[d][0] * scale) for d in docks],
+                    Qt.Orientation.Horizontal,
+                )
+        # The stored dock sizes are the user's intended proportions and must
+        # only be updated by out-of-band dock resizes (separator drags and
+        # the like), never by window-driven relayouts: those include
+        # minimum-size clamping, which would make a distorted small-window
+        # layout the new scaling baseline. The relayout's dock resize events
+        # (and hence the captures they schedule) can trail the window resize
+        # by several event-loop turns, so suppress captures for a short
+        # window of time rather than a single deferred capture.
+        self._dock_capture_suppressed_until = time.monotonic() + 0.2
+        return super().resizeEvent(event)
+
+    def eventFilter(self, obj, event):
+        # Installed on each dock by DockManager.addTab: track dock size
+        # changes (e.g. the user dragging a separator) so the proportional
+        # scaling in resizeEvent works from up-to-date sizes.
+        if event.type() == QEvent.Type.Resize and isinstance(obj, QDockWidget):
+            self._schedule_dock_size_capture()
+        return super().eventFilter(obj, event)
+
+    def _schedule_dock_size_capture(self):
+        if not self._dock_capture_pending:
+            self._dock_capture_pending = True
+            QTimer.singleShot(0, self._capture_dock_sizes)
+
+    def _capture_dock_sizes(self):
+        self._dock_capture_pending = False
+        if time.monotonic() < self._dock_capture_suppressed_until:
+            # Triggered by a window-driven relayout; keep the previous sizes
+            return
+        # visibleRegion() distinguishes the current tab of a tabbed dock
+        # group from the ones behind it, whose stale geometry must not be
+        # captured; it is only valid once layout and painting have settled,
+        # hence the deferred capture.
+        sizes = {d: (d.width(), d.height())
+                 for d in self.findChildren(QDockWidget)
+                 if not d.isFloating() and not d.isHidden()
+                 and not d.visibleRegion().isEmpty()}
+        if sizes:
+            self._dock_sizes = sizes
+            self._dock_ref_size = self.size()
 
     def changeEvent(self, event):
         
@@ -256,6 +339,7 @@ class BLACS(object):
         self.qt_application = application
         #self.qt_application.aboutToQuit.connect(self.destroy)
         self._relaunch = False
+        self._saved_dock_state = None
         self.exiting = False
         self.exit_started = False
         self.queue_stop_deadline = None
@@ -277,8 +361,28 @@ class BLACS(object):
         self.connection_table_labscript = self.exp_config.get('paths','connection_table_py')
 
         # Setup the UI
-        self.ui.main_splitter.setStretchFactor(0,0)
-        self.ui.main_splitter.setStretchFactor(1,1)
+        # Device tabs are dock widgets of the main window, which can be
+        # tabbed together, nested, and docked out into their own windows
+        self.ui.setDockNestingEnabled(True)
+        self.ui.setDockOptions(
+            QMainWindow.DockOption.AnimatedDocks
+            | QMainWindow.DockOption.AllowNestedDocks
+            | QMainWindow.DockOption.AllowTabbedDocks
+            | QMainWindow.DockOption.GroupedDragging
+        )
+        # Show the tab bar of tabbed docks above the docks, like the old
+        # QTabWidget based layout, rather than at the bottom of the dock area
+        self.ui.setTabPosition(
+            Qt.DockWidgetArea.AllDockWidgetAreas, QTabWidget.TabPosition.North
+        )
+
+        # The central widget keeps only the queue and analysis controls: move
+        # the queue widget out of the main splitter, and drop the splitters
+        # that held the four tab notebooks.
+        queue_widget = self.ui.verticalLayoutWidget_2
+        self.ui.verticalLayout_12.addWidget(queue_widget)
+        self.ui.main_splitter.setParent(None)
+        self.ui.main_splitter.deleteLater()
 
         self.tablist = {}
         self.panes = {}
@@ -288,12 +392,6 @@ class BLACS(object):
         # Find which devices are connected to BLACS, and what their labscript class names are:
         logger.info('finding connected devices in connection table')
         self.attached_devices = self.connection_table.get_attached_devices()
-
-        # Store the panes in a dictionary for easy access
-        self.panes['tab_top_vertical_splitter'] = self.ui.tab_top_vertical_splitter
-        self.panes['tab_bottom_vertical_splitter'] = self.ui.tab_bottom_vertical_splitter
-        self.panes['tab_horizontal_splitter'] = self.ui.tab_horizontal_splitter
-        self.panes['main_splitter'] = self.ui.main_splitter
 
         # Get settings to restore
         logger.info('Loading front panel settings')
@@ -307,12 +405,13 @@ class BLACS(object):
         self.restore_window(tab_data)
 
         splash.update_text('creating device tabs...')
-        # Create the notebooks
-        logger.info('Creating tab widgets')
-        for i in range(4):
-            self.tab_widgets[i] = DragDropTabWidget(self.tab_widget_ids)
-            self.tab_widgets[i].setElideMode(Qt.ElideRight)
-            getattr(self.ui,'tab_container_%d'%i).addWidget(self.tab_widgets[i])
+        # Create the DockManager, which takes the place of the notebooks. It
+        # is the only entry in self.tab_widgets (the dict that
+        # FrontPanelSettings.setup() already holds), and it records no
+        # notebook positions: the layout is saved as a whole in dock_state.
+        logger.info('Creating DockManager')
+        self.dock_manager = DockManager(self.ui)
+        self.tab_widgets[0] = self.dock_manager
 
         logger.info('Instantiating devices')
         self.failed_device_settings = {}
@@ -370,7 +469,7 @@ class BLACS(object):
                 logger.exception("Could not instantiate tab for plugin '%s'. Skipping", module_name)
 
         logger.info('reordering tabs')
-        self.order_tabs(tab_data)
+        self.order_tabs(tab_data, initial=True)
 
         splash.update_text("initialising analysis submission")
         logger.info('starting analysis submission thread')
@@ -504,6 +603,22 @@ class BLACS(object):
         splash.update_text('done')
         logger.info('showing UI')
         self.ui.show()
+        if self._saved_dock_state is not None:
+            # order_tabs() ran restoreState() before the window was shown, so
+            # the dock layout was computed against the unrealised geometry.
+            # Re-apply once now, and again on each resize for the first two
+            # seconds (see BLACSWindow.resizeEvent): the final maximized,
+            # DPI-scaled size only arrives as resize events after show().
+            self.ui._startup_dock_state = self._saved_dock_state
+            QTimer.singleShot(0, lambda: self.ui.restoreState(self._saved_dock_state))
+        QTimer.singleShot(2000, self._end_startup_dock_restore)
+
+    def _end_startup_dock_restore(self):
+        self.ui._startup_dock_state = None
+        # Establish the baseline for proportional dock scaling from the
+        # settled startup layout
+        self.ui._dock_capture_suppressed_until = 0.0
+        self.ui._capture_dock_sizes()
 
     def set_relaunch(self,value):
         self._relaunch = bool(value)
@@ -514,7 +629,9 @@ class BLACS(object):
         settings = tab_data['BLACS settings']
         try:
             if 'window_geometry' in settings:
-                self.ui.restoreGeometry(QByteArray(bytes(settings['window_geometry'])))
+                # Read both the raw bytes that upstream BLACS stores and the
+                # hex string that lab BLACS stored before
+                self.ui.restoreGeometry(saved_qbytearray(settings['window_geometry']))
 
             for pane_name,pane in self.panes.items():
                 if pane_name in settings:
@@ -523,43 +640,21 @@ class BLACS(object):
         except Exception as e:
             logger.exception("Unable to load window and notebook defaults. Exception:%s", e)
 
-    def order_tabs(self,tab_data):
-        # Shot files do not contain tab positions
-        if not any('notebook' in data for data in tab_data.values()):
-            return
-
-        # Move the tabs to the correct notebook
-        for tab_name in self.tablist.keys():
-            notebook_num = 0
-            if tab_name in tab_data:
-                notebook_num = int(tab_data[tab_name]["notebook"])
-                if notebook_num not in self.tab_widgets:
-                    notebook_num = 0
-
-            #Find the notebook the tab is in, and remove it:
-            for notebook in self.tab_widgets.values():
-                tab_index = notebook.indexOf(self.tablist[tab_name]._ui)
-                if tab_index != -1:
-                    tab_text = notebook.tabText(tab_index)
-                    notebook.removeTab(tab_index)
-                    self.tab_widgets[notebook_num].addTab(self.tablist[tab_name]._ui,tab_text)
-                    break
-
-        splash.update_text('restoring tab positions...')
-        # # Now that all the pages are created, reorder them!
-        for tab_name in self.tablist.keys():
-            if tab_name in tab_data:
-                notebook_num = int(tab_data[tab_name]["notebook"])
-                if notebook_num in self.tab_widgets:
-                    self.tab_widgets[notebook_num].tab_bar.moveTab(self.tab_widgets[notebook_num].indexOf(self.tablist[tab_name]._ui),int(tab_data[tab_name]["page"]))
-
-        # # Now that they are in the correct order, set the correct one visible
-        for tab_name, data in tab_data.items():
-            if tab_name == 'BLACS settings':
-                continue
-            # if the notebook still exists and we are on the entry that is visible
-            if bool(data["visible"]) and int(data["notebook"]) in self.tab_widgets:
-                self.tab_widgets[int(data["notebook"])].tab_bar.setCurrentIndex(int(data["page"]))
+    def order_tabs(self, tab_data, initial=False):
+        """Restore the dock layout saved in tab_data. Files without a dock
+        layout (shot files, values-only files and settings files of BLACS
+        before docks) leave the layout alone, except at startup, when all
+        docks are tabbed together like the single notebook of old."""
+        settings = tab_data.get('BLACS settings', {})
+        if 'dock_state' in settings:
+            state = saved_qbytearray(settings['dock_state'])
+            if initial:
+                self._saved_dock_state = state
+            if self.ui.restoreState(state):
+                return
+            logger.warning('Could not restore the saved dock layout')
+        if initial:
+            self.dock_manager.tabify_all_docks()
 
     def update_all_tab_settings(self,settings,tab_data):
         for tab_name,tab in self.tablist.items():

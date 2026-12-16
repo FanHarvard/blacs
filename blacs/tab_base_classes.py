@@ -590,10 +590,13 @@ class Tab(object):
         self._tab_icon and self._tab_text_colour respectively"""
         if self._ui.parentWidget() is None:
             return
-        self.notebook = self._ui.parentWidget().parentWidget()
+        if not getattr(self.notebook, 'is_dock_manager', False):
+            # The parent of the tab is the stack of a tab widget, unless the
+            # tab is in a dock of the DockManager
+            self.notebook = self._ui.parentWidget().parentWidget()
         if self.notebook is not None:
             currentpage = self.notebook.indexOf(self._ui)
-            if currentpage == -1:
+            if currentpage is None or currentpage == -1:
                 # shutting down:
                 return
             applied = (self.notebook, currentpage, self._tab_icon, QColor(self._tab_text_colour))
@@ -796,7 +799,10 @@ class Tab(object):
         self.logger.info('close_tab called')
         self._timeout.stop()
         self._statemachine.close()
-        self.notebook = self._ui.parentWidget().parentWidget()
+        if not getattr(self.notebook, 'is_dock_manager', False):
+            # The parent of the tab is the stack of a tab widget, unless the
+            # tab is in a dock of the DockManager
+            self.notebook = self._ui.parentWidget().parentWidget()
         currentpage = None
         if self.notebook:
             #currentpage = self.notebook.get_current_page()
@@ -994,7 +1000,10 @@ class Tab(object):
         
         # The init method is going to place this device tab at the end of the notebook specified
         # Let's remove it from there, and place it the poition it used to be!
-        self.notebook = self._ui.parentWidget().parentWidget()
+        if not getattr(self.notebook, 'is_dock_manager', False):
+            # The parent of the tab is the stack of a tab widget, unless the
+            # tab is in a dock of the DockManager
+            self.notebook = self._ui.parentWidget().parentWidget()
         self.notebook.removeTab(self.notebook.indexOf(self._ui))
         self.notebook.insertTab(currentpage,self._ui,self.device_name)
         self.notebook.setCurrentWidget(self._ui)
@@ -1210,10 +1219,13 @@ class PluginTab(object):
         self._tab_icon and self._tab_text_colour respectively"""
         if self._ui.parentWidget() is None:
             return
-        self.notebook = self._ui.parentWidget().parentWidget()
+        if not getattr(self.notebook, 'is_dock_manager', False):
+            # The parent of the tab is the stack of a tab widget, unless the
+            # tab is in a dock of the DockManager
+            self.notebook = self._ui.parentWidget().parentWidget()
         if self.notebook is not None:
             currentpage = self.notebook.indexOf(self._ui)
-            if currentpage == -1:
+            if currentpage is None or currentpage == -1:
                 # shutting down:
                 return
             icon = Icon(self._tab_icon)
@@ -1228,7 +1240,10 @@ class PluginTab(object):
         return self._layout
 
     def close_tab(self, **kwargs):
-        self.notebook = self._ui.parentWidget().parentWidget()
+        if not getattr(self.notebook, 'is_dock_manager', False):
+            # The parent of the tab is the stack of a tab widget, unless the
+            # tab is in a dock of the DockManager
+            self.notebook = self._ui.parentWidget().parentWidget()
         currentpage = None
         if self.notebook:
             #currentpage = self.notebook.get_current_page()
