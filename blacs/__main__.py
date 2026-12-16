@@ -28,6 +28,7 @@ splash = Splash(os.path.join(os.path.dirname(__file__), 'blacs.svg'))
 splash.show()
 
 splash.update_text('importing standard library modules')
+import faulthandler
 import inspect
 import subprocess
 import sys
@@ -71,7 +72,7 @@ import labscript_utils.h5_lock, h5py
 splash.update_text('importing labscript suite modules')
 import labscript_utils
 from labscript_utils.ls_zprocess import ProcessTree, ZMQServer
-from labscript_utils.setup_logging import setup_logging
+from labscript_utils.setup_logging import setup_logging, LOG_PATH
 import labscript_utils.shared_drive
 import blacs
 
@@ -83,6 +84,16 @@ process_tree.zlock_client.set_process_name('BLACS')
 # Setup logging
 logger = setup_logging('BLACS')
 labscript_utils.excepthook.set_logger(logger)
+
+# Dump the Python-side stack of native crashes (for example inside Qt) to a file
+# next to the other labscript suite logs, since a GUI process on Windows has no
+# console to print them to.
+try:
+    os.makedirs(LOG_PATH, exist_ok=True)
+    _faulthandler_file = open(os.path.join(LOG_PATH, 'BLACS_faulthandler.log'), 'a')
+    faulthandler.enable(_faulthandler_file)
+except OSError:
+    logger.exception('Could not enable faulthandler')
 
 logger.info('Python version %s', sys.version)
 logger.info('Platform: %s', sys.platform)
