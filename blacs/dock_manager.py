@@ -12,12 +12,51 @@
 #####################################################################
 import logging
 import platform
-from qtutils.qt.QtWidgets import QDockWidget, QTabBar, QApplication
+from qtutils.qt.QtWidgets import (
+    QDockWidget, QTabBar, QApplication, QFrame, QScrollArea, QStyle, QWidget
+)
+from qtutils.qt.QtGui import QPalette
 from qtutils.qt.QtCore import (
     Qt, QEvent, QObject, QTimer, QAbstractNativeEventFilter, QByteArray
 )
+from labscript_utils.qtwidgets.application import FusionStyle
 
 logger = logging.getLogger('BLACS.DockManager')
+
+# The look of the docks. With CARD_STYLE, each tab is a framed "card" on the
+# AlternateBase colour of the palette, with its header band on the Midlight
+# colour, and adjacent docks are DOCK_SEPARATOR_EXTENT pixels apart. This uses
+# palette roles and the Qt style rather than a style sheet, so it follows
+# light/dark colour scheme changes and keeps the suite's Fusion look. Set
+# CARD_STYLE = False for plain docks.
+CARD_STYLE = True
+DOCK_SEPARATOR_EXTENT = 8
+
+
+class _MainWindowStyle(FusionStyle):
+    """The suite's Fusion style with wider separators between docks. It is the
+    style of the main window only (a widget's style does not apply to its
+    children), which is where Qt looks up the separator width."""
+    def pixelMetric(self, metric, option=None, widget=None):
+        if metric == QStyle.PixelMetric.PM_DockWidgetSeparatorExtent:
+            return DOCK_SEPARATOR_EXTENT
+        return super().pixelMetric(metric, option, widget)
+
+
+def apply_card_style(widget):
+    """Draw the contents of a dock (a tab's top-level widget) as a card"""
+    if isinstance(widget, QFrame):
+        widget.setFrameShape(QFrame.Shape.StyledPanel)
+    widget.setAutoFillBackground(True)
+    widget.setBackgroundRole(QPalette.ColorRole.AlternateBase)
+    header = widget.findChild(QWidget, 'tab_header')
+    if header is not None:
+        header.setAutoFillBackground(True)
+        header.setBackgroundRole(QPalette.ColorRole.Midlight)
+    # Let the card show through the scroll area holding the device controls
+    scroll_area = widget.findChild(QScrollArea, 'scrollArea')
+    if scroll_area is not None:
+        scroll_area.setFrameShape(QFrame.Shape.NoFrame)
 
 if platform.system() == 'Windows':
     import ctypes
@@ -185,6 +224,10 @@ class DockManager(object):
         self._icon_resync_pending = False
         self._group_titles = {}  # hwnd (int) -> combined group window title
         self._floating_watcher = _FloatingDockWatcher(self)
+        if CARD_STYLE:
+            # Keep a reference: QWidget.setStyle() does not take ownership
+            self._main_window_style = _MainWindowStyle()
+            main_window.setStyle(self._main_window_style)
         # Watch the main window's ChildAdded events for the group windows Qt
         # creates when a dock is dropped onto a floating dock
         main_window.installEventFilter(self._floating_watcher)
@@ -208,6 +251,8 @@ class DockManager(object):
             dock.setWidget(widget)
             dock.setWindowTitle(title)
             self.docks[widget] = dock
+            if CARD_STYLE:
+                apply_card_style(widget)
             widget.show()
             return dock
         dock = QDockWidget(title, self.main_window)
@@ -223,6 +268,8 @@ class DockManager(object):
         dock.installEventFilter(self._floating_watcher)
 
         self.docks[widget] = dock
+        if CARD_STYLE:
+            apply_card_style(widget)
         self.main_window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
         widget.show()
         return dock
