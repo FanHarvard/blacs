@@ -37,6 +37,7 @@ from pathlib import Path
 import platform
 import signal
 import importlib.metadata
+import json
 WINDOWS = platform.system() == 'Windows'
 # Seconds to wait for the queue manager to finish the current shot when BLACS is closed
 QUEUE_STOP_TIMEOUT = 30
@@ -46,7 +47,7 @@ from qtutils import inmain_later, inmain, inthread, UiLoader
 import qtutils.icons  # import has side-effects we rely on
 from qtutils.icons import Icon
 from qtutils.qt.QtCore import QTimer, Qt, qVersion, QEvent, QByteArray
-from qtutils.qt.QtGui import QIcon, QColor, QPalette
+from qtutils.qt.QtGui import QIcon, QColor, QPalette, QAction
 from qtutils.qt.QtWidgets import (
     QMainWindow,
     QTabWidget,
@@ -56,6 +57,7 @@ from qtutils.qt.QtWidgets import (
     QApplication,
     QWidget,
     QDockWidget,
+    QMenu,
 )
 from qtutils.qt import QT_ENV
 PYQT_VERSION_STR = importlib.metadata.version(QT_ENV)
@@ -581,11 +583,14 @@ class BLACS(object):
             except Exception:
                 logger.exception("Plugin '%s' error. Plugin may not be functional.", module_name)
 
+        self.setup_tabs_and_windows_menus()
+
         # Connect menu actions
         self.ui.actionOpenPreferences.triggered.connect(self.on_open_preferences)
         self.ui.actionSave.triggered.connect(self.on_save_front_panel)
         self.ui.actionOpen.triggered.connect(self.on_load_front_panel)
         self.ui.actionExit.triggered.connect(self.ui.close)
+        self.setup_file_menu()
 
         # Add hidden easter egg button to a random tab:
         logger.info('hiding easter eggs')
@@ -622,8 +627,105 @@ class BLACS(object):
         self.ui._capture_dock_sizes()
         self.dock_manager.refresh_floating_docks()
 
+    def setup_file_menu(self):
+        """Rebuild the File menu: front panel values, layout and everything can be
+        saved and loaded separately, and BLACS can be restarted."""
+        menu = self.ui.menuFile
+        # Not clear(), which would delete the actions from main.ui
+        for action in menu.actions():
+            menu.removeAction(action)
+        menu.addAction(self.ui.actionAdd_to_queue)
+        menu.addSeparator()
+
+        save_icon = Icon(':/qtutils/fugue/disk')
+        open_icon = Icon(':/qtutils/fugue/folder-open')
+
+        self.ui.actionSave.setText('Save front-panel...')
+        self.ui.actionSave.setIcon(save_icon)
+        menu.addAction(self.ui.actionSave)
+        self.actionSaveLayout = QAction(save_icon, 'Save layout...', self.ui)
+        self.actionSaveLayout.triggered.connect(self.on_save_layout)
+        menu.addAction(self.actionSaveLayout)
+        self.actionSaveAll = QAction(save_icon, 'Save all...', self.ui)
+        self.actionSaveAll.triggered.connect(self.on_save_all)
+        menu.addAction(self.actionSaveAll)
+        menu.addSeparator()
+
+        self.ui.actionOpen.setText('Load front-panel...')
+        self.ui.actionOpen.setIcon(open_icon)
+        menu.addAction(self.ui.actionOpen)
+        self.actionLoadLayout = QAction(open_icon, 'Load layout...', self.ui)
+        self.actionLoadLayout.triggered.connect(self.on_load_layout)
+        menu.addAction(self.actionLoadLayout)
+        self.actionLoadAll = QAction(open_icon, 'Load all...', self.ui)
+        self.actionLoadAll.triggered.connect(self.on_load_all)
+        menu.addAction(self.actionLoadAll)
+        menu.addSeparator()
+
+        menu.addAction(self.ui.actionOpenPreferences)
+        menu.addSeparator()
+
+        self.actionRestart = QAction(Icon(':/qtutils/fugue/arrow-circle'), 'Restart', self.ui)
+        self.actionRestart.triggered.connect(self.on_restart)
+        menu.addAction(self.actionRestart)
+        menu.addSeparator()
+
+        menu.addAction(self.ui.actionExit)
+
+    def setup_tabs_and_windows_menus(self):
+        """Add a Tabs menu to show and hide tabs, and a Windows menu listing the
+        docked-out windows, to the right of the Connection Table menu"""
+        tabs_menu = QMenu('Tabs', self.ui)
+        for tab in self.tablist.values():
+            dock = self.dock_manager.indexOf(tab._ui)
+            if dock is not None:
+                tabs_menu.addAction(dock.toggleViewAction())
+
+        windows_menu = QMenu('Windows', self.ui)
+        def populate_windows_menu():
+            windows_menu.clear()
+            entries = self.dock_manager.floating_windows()
+            if not entries:
+                action = windows_menu.addAction('No floating windows')
+                action.setEnabled(False)
+                return
+            for title, window in entries:
+                windows_menu.addAction(
+                    title, lambda window=window: self.raise_floating_window(window)
+                )
+        windows_menu.aboutToShow.connect(populate_windows_menu)
+
+        actions = self.ui.menubar.actions()
+        next_action = None
+        for i, action in enumerate(actions):
+            if 'Connection Table' in action.text():
+                if i + 1 < len(actions):
+                    next_action = actions[i + 1]
+                break
+        for menu in (tabs_menu, windows_menu):
+            if next_action is not None:
+                self.ui.menubar.insertMenu(next_action, menu)
+            else:
+                self.ui.menubar.addMenu(menu)
+        # Keep references to the menus
+        self.tabs_menu = tabs_menu
+        self.windows_menu = windows_menu
+
+    def raise_floating_window(self, window):
+        try:
+            if window.isMinimized():
+                window.showNormal()
+            window.raise_()
+            window.activateWindow()
+        except RuntimeError:
+            pass
+
     def set_relaunch(self,value):
         self._relaunch = bool(value)
+
+    def on_restart(self, *args):
+        self.set_relaunch(True)
+        self.ui.close()
 
     def restore_window(self,tab_data):
         """Restore the main window geometry and the splitter positions from the
@@ -675,9 +777,19 @@ class BLACS(object):
             tab.set_tab_icon_and_colour()
 
     def on_load_front_panel(self,*args,**kwargs):
+        """Load only the front panel values and device settings of a file"""
+        self.load_from_file(values_only=True)
+
+    def on_load_all(self,*args,**kwargs):
+        """Load the front panel values, the window and dock layout, and, from a BLACS
+        settings file, the queue and the files waiting to be sent for analysis"""
+        self.load_from_file(values_only=False)
+
+    def load_from_file(self, values_only):
         # get the file:
         # create file chooser dialog
-        dialog = QFileDialog(None,"Select file to load", self.exp_config.get('paths','experiment_shot_storage'), "HDF5 files (*.h5 *.hdf5)")
+        title = "Select file to load (values only)" if values_only else "Select file to load (everything)"
+        dialog = QFileDialog(None, title, self.exp_config.get('paths','experiment_shot_storage'), "HDF5 files (*.h5 *.hdf5)")
         dialog.setViewMode(QFileDialog.Detail)
         dialog.setFileMode(QFileDialog.ExistingFile)
         if dialog.exec():
@@ -691,10 +803,16 @@ class BLACS(object):
                 try:
                     # TODO: Warn that this will restore values, but not channels that are locked
                     message = QMessageBox()
-                    message.setText("""Warning: This will modify front panel values and cause device output values to update.
-                    \nIf the file is a BLACS settings file, the queue and files waiting to be sent for analysis will be replaced by those in the file.
-                    \n
-                    \nNote: Channels that are locked will not be updated.\n\nDo you wish to continue?""")
+                    if values_only:
+                        message.setText("""Warning: This will modify front panel values and cause device output values to update.
+                        \nThe window layout, the queue and the files waiting to be sent for analysis are not changed: use 'Load all' for those.
+                        \n
+                        \nNote: Channels that are locked will not be updated.\n\nDo you wish to continue?""")
+                    else:
+                        message.setText("""Warning: This will modify front panel values and cause device output values to update.
+                        \nThe window and dock layout are restored if the file contains them. If the file is a BLACS settings file, the queue and files waiting to be sent for analysis will be replaced by those in the file.
+                        \n
+                        \nNote: Channels that are locked will not be updated.\n\nDo you wish to continue?""")
                     message.setIcon(QMessageBox.Warning)
                     message.setWindowTitle("BLACS")
                     message.setStandardButtons(QMessageBox.Yes|QMessageBox.No)
@@ -703,6 +821,10 @@ class BLACS(object):
                         front_panel_settings = FrontPanelSettings(filepath, self.connection_table)
                         settings,question,error,tab_data = front_panel_settings.restore()
                         #TODO: handle question/error
+
+                        if values_only:
+                            self.update_all_tab_settings(settings,tab_data)
+                            return
 
                         # Restore window data
                         self.restore_window(tab_data)
@@ -737,7 +859,7 @@ class BLACS(object):
                 message.setIcon(QMessageBox.Information)
                 message.setWindowTitle("BLACS")
                 message.exec()
-                QTimer.singleShot(10,self.on_load_front_panel)
+                QTimer.singleShot(10, lambda: self.load_from_file(values_only))
 
     def on_save_exit(self):
         # Save front panel
@@ -813,25 +935,76 @@ class BLACS(object):
         QTimer.singleShot(100, lambda: self.finalise_quit(deadline, pending_threads))
             
 
-    def on_save_front_panel(self,*args,**kwargs):
-        data = self.front_panel_settings.get_save_data()
-
-        # Open save As dialog
-        dialog = QFileDialog(None,"Save BLACS state", self.exp_config.get('paths','experiment_shot_storage'), "HDF5 files (*.h5)")
+    def _ask_save_path(self, title, name_filter, suffix):
+        dialog = QFileDialog(None, title, self.exp_config.get('paths','experiment_shot_storage'), name_filter)
         try:
             dialog.setViewMode(QFileDialog.Detail)
             dialog.setFileMode(QFileDialog.AnyFile)
             dialog.setAcceptMode(QFileDialog.AcceptSave)
-
             if dialog.exec():
-                current_file = str(dialog.selectedFiles()[0])
-                if not current_file.endswith('.h5'):
-                    current_file += '.h5'
-                self.front_panel_settings.save_front_panel_to_h5(current_file,data[0],data[1],data[2],data[3])
-        except Exception:
-            raise
+                path = str(dialog.selectedFiles()[0])
+                if not path.endswith(suffix):
+                    path += suffix
+                return path
+            return None
         finally:
             dialog.deleteLater()
+
+    def on_save_front_panel(self,*args,**kwargs):
+        """Save only the front panel values and device settings, in the format of the
+        front panel in shot files (no window or dock layout, queue, analysis or plugin
+        data)"""
+        shot_data = self.front_panel_settings.get_shot_data()
+        current_file = self._ask_save_path("Save BLACS state (values only)", "HDF5 files (*.h5)", '.h5')
+        if current_file is not None:
+            self.front_panel_settings.save_front_panel_to_h5(current_file,shot_data,None,None,None,values_only=True)
+
+    def on_save_all(self,*args,**kwargs):
+        """Save the front panel values together with the window and dock layout, the
+        queue, the analysis and the plugin settings, like the settings file"""
+        data = self.front_panel_settings.get_save_data()
+        current_file = self._ask_save_path("Save BLACS state (everything)", "HDF5 files (*.h5)", '.h5')
+        if current_file is not None:
+            self.front_panel_settings.save_front_panel_to_h5(current_file,data[0],data[1],data[2],data[3])
+
+    def on_save_layout(self, *args, **kwargs):
+        """Save the window geometry and the dock layout in a JSON file"""
+        filepath = self._ask_save_path("Save layout", "JSON files (*.json)", '.json')
+        if filepath is None:
+            return
+        layout_data = {
+            "dock_state": self.ui.saveState().toHex().data().decode('ascii'),
+            "geometry": self.ui.saveGeometry().toHex().data().decode('ascii'),
+        }
+        try:
+            with open(filepath, 'w') as f:
+                json.dump(layout_data, f, indent=4)
+        except Exception as e:
+            logger.exception("Failed to save layout to %s", filepath)
+            QMessageBox.warning(self.ui, "BLACS", "Unable to save layout. The error encountered is:\n\n%s" % str(e))
+
+    def on_load_layout(self, *args, **kwargs):
+        """Load the window geometry and the dock layout from a JSON file"""
+        dialog = QFileDialog(None, "Load layout", self.exp_config.get('paths','experiment_shot_storage'), "JSON files (*.json)")
+        try:
+            dialog.setViewMode(QFileDialog.Detail)
+            dialog.setFileMode(QFileDialog.ExistingFile)
+            if not dialog.exec():
+                return
+            filepath = dialog.selectedFiles()[0]
+        finally:
+            dialog.deleteLater()
+        try:
+            with open(filepath, 'r') as f:
+                layout_data = json.load(f)
+            if "geometry" in layout_data:
+                self.ui.restoreGeometry(saved_qbytearray(layout_data["geometry"]))
+            if "dock_state" in layout_data:
+                self.ui.restoreState(saved_qbytearray(layout_data["dock_state"]))
+                self.dock_manager.refresh_floating_docks()
+        except Exception as e:
+            logger.exception("Failed to load layout from %s", filepath)
+            QMessageBox.warning(self.ui, "BLACS", "Unable to load layout. The error encountered is:\n\n%s" % str(e))
 
     def on_open_preferences(self,*args,**kwargs):
         self.settings.create_dialog()

@@ -306,8 +306,10 @@ class FrontPanelSettings(object):
         }
 
     @inmain_decorator(wait_for_return=True)
-    def save_front_panel_to_h5(self,current_file,states,tab_positions,window_data,plugin_data,silent = {}, force_new_conn_table = False):
-        # Save the front panel!
+    def save_front_panel_to_h5(self,current_file,states,tab_positions,window_data,plugin_data,silent = {}, force_new_conn_table = False, values_only = False):
+        # Save the front panel! With values_only=True, states is the return value of
+        # get_shot_data(), and only the front panel values and device settings are
+        # saved, as in shot files. The other arguments are then ignored.
 
         # Does the file exist?
         #   Yes: Check connection table inside matches current connection table. Does it match?
@@ -357,7 +359,7 @@ class FrontPanelSettings(object):
                         if overwrite:
                             # Delete Front panel group, save new front panel
                             del hdf5_file['/front_panel']
-                            self.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table)
+                            self._store_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table,values_only)
                         else:
                             if not silent:
                                 message = QMessageBox()
@@ -370,7 +372,7 @@ class FrontPanelSettings(object):
                             return
                     else:
                         # Save Front Panel in here
-                        self.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table)
+                        self._store_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table,values_only)
             else:
                 # Create Error dialog (invalid connection table)
                 if not silent:
@@ -385,7 +387,17 @@ class FrontPanelSettings(object):
         else:
             with h5py.File(current_file,'w') as hdf5_file:
                 # save connection table, save front panel
-                self.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table=True)
+                self._store_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,True,values_only)
+
+    def _store_in_h5(self, hdf5_file, states, tab_positions, window_data, plugin_data, save_conn_table, values_only):
+        if not values_only:
+            self.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table)
+            return
+        if save_conn_table:
+            if 'connection table' in hdf5_file:
+                del hdf5_file['connection table']
+            hdf5_file.create_dataset('connection table', data=self.connection_table.raw_table)
+        self.store_shot_front_panel_in_h5(hdf5_file, states)
 
     def store_front_panel_in_h5(self, hdf5_file,tab_data,notebook_data,window_data,plugin_data,save_conn_table=False):
         if save_conn_table:
