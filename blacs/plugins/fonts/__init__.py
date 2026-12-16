@@ -129,6 +129,17 @@ class Plugin(object):
             return
         effective_default = default_size if default_size > 0 else self._startup_pixel_size
 
+        # The application font, for the menus and for windows outside the
+        # main window (dialogs, worker terminal output). Only the size
+        # changes. Set it first: widgets below a style sheet take the
+        # application font as it is at the moment a font rule is removed,
+        # and are not updated by a later QApplication.setFont().
+        qapplication = QApplication.instance()
+        font = QFont(self._startup_font)
+        font.setPixelSize(effective_default)
+        if font != qapplication.font():
+            qapplication.setFont(font)
+
         # The default size applies to the central widget and the docks. To
         # remove a rule, first apply one at the default size: internal editors
         # of complex widgets (spin boxes, combo boxes) keep the last font a
@@ -146,16 +157,8 @@ class Plugin(object):
                     widget.setStyleSheet(without_block(widget.styleSheet()) + flush_block)
                     self._apply_block(widget)
 
-        # The application font, for windows outside the main window (dialogs,
-        # worker terminal output). Only the size changes.
-        qapplication = QApplication.instance()
-        font = QFont(self._startup_font)
-        font.setPixelSize(effective_default)
-        if font != qapplication.font():
-            qapplication.setFont(font)
-
         # Per-tab overrides: a style sheet on the tab's top-level widget takes
-        # precedence over the main window one for the tab's contents. The
+        # precedence over the dock one for the tab's contents. The
         # same flush is needed when clearing an override.
         for tab_name, tab in self.BLACS.get('tablist', {}).items():
             try:
