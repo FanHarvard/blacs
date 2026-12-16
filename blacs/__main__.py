@@ -616,9 +616,11 @@ class BLACS(object):
     def _end_startup_dock_restore(self):
         self.ui._startup_dock_state = None
         # Establish the baseline for proportional dock scaling from the
-        # settled startup layout
+        # settled startup layout, and decorate any docks that were restored
+        # as floating.
         self.ui._dock_capture_suppressed_until = 0.0
         self.ui._capture_dock_sizes()
+        self.dock_manager.refresh_floating_docks()
 
     def set_relaunch(self,value):
         self._relaunch = bool(value)
