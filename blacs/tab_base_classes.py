@@ -426,6 +426,15 @@ class Tab(object):
             "<b>%s</b> [conn: %s]" % (str(self.device_name), conn_str)
         )
         elide_label(self._ui.device_name, self._ui.horizontalLayout, Qt.ElideRight)
+        # The elide container reports a zero width hint so it can shrink for
+        # elision; cap its growth at the title's natural width so the title
+        # stays centered right next to the state icon instead of absorbing
+        # spare header width.
+        header = self._ui.horizontalLayout.parentWidget()
+        w = self._ui.device_name
+        while w.parentWidget() is not header:
+            w = w.parentWidget()
+        w.setMaximumWidth(self._ui.device_name.sizeHint().width() + 20)
         elide_label(self._ui.state_label, self._ui.state_label_layout, Qt.ElideRight)
 
         # Insert an OutputBox into the splitter, initially hidden:
@@ -462,6 +471,9 @@ class Tab(object):
                 
         # Add the tab to the notebook
         self.notebook.addTab(self._ui,self.device_name)
+        # Show the initial state icon, which could not be set before the tab
+        # was in the notebook
+        self.set_tab_icon_and_colour()
     
     def _get_remote_configuration(self):
         # Create and return zprocess remote process client, if the device is configured
@@ -606,6 +618,10 @@ class Tab(object):
             icon = Icon(self._tab_icon)
             self.notebook.tabBar().setTabIcon(currentpage, icon)
             self.notebook.tabBar().setTabTextColor(currentpage, self._tab_text_colour)
+            # The state icon in the panel header
+            state_icon = getattr(self._ui, 'state_icon', None)
+            if state_icon is not None:
+                state_icon.setIcon(icon)
     
     def get_tab_layout(self):
         return self._layout
@@ -1205,9 +1221,21 @@ class PluginTab(object):
 
         self._ui.device_name.setText("<b>%s</b> [Plugin]" % (str(self.tab_name)))
         elide_label(self._ui.device_name, self._ui.horizontalLayout, Qt.ElideRight)
+        # The elide container reports a zero width hint so it can shrink for
+        # elision; cap its growth at the title's natural width so the title
+        # stays centered right next to the state icon instead of absorbing
+        # spare header width.
+        header = self._ui.horizontalLayout.parentWidget()
+        w = self._ui.device_name
+        while w.parentWidget() is not header:
+            w = w.parentWidget()
+        w.setMaximumWidth(self._ui.device_name.sizeHint().width() + 20)
 
         # Add the tab to the notebook
         self.notebook.addTab(self._ui, self.tab_name)
+        # Show the initial state icon, which could not be set before the tab
+        # was in the notebook
+        self.set_tab_icon_and_colour()
 
         # Call the initialise GUI function
         self.initialise_GUI()
@@ -1231,6 +1259,10 @@ class PluginTab(object):
             icon = Icon(self._tab_icon)
             self.notebook.tabBar().setTabIcon(currentpage, icon)
             self.notebook.tabBar().setTabTextColor(currentpage, QColor(self._tab_text_colour))
+            # The state icon in the panel header
+            state_icon = getattr(self._ui, 'state_icon', None)
+            if state_icon is not None:
+                state_icon.setIcon(icon)
 
     @property
     def tab_name(self):
