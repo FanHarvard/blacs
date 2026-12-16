@@ -28,6 +28,8 @@ from qtutils.qt.QtWidgets import (
     QWidget,
 )
 
+from labscript_utils.qtwidgets.toolpalette import ToolPalette
+
 name = "Fonts"
 module = "fonts" # should be folder name
 logger = logging.getLogger('BLACS.plugin.%s'%module)
@@ -170,6 +172,23 @@ class Plugin(object):
                     tab._ui.setStyleSheet("")
             except Exception:
                 logger.exception('Could not set font size of tab %s', tab_name)
+
+        # Tool palettes (the grids of output widgets) fix their row heights
+        # when they lay out their widgets, which they do not redo when the
+        # font changes, so text of a larger size would be cut off
+        QTimer.singleShot(0, self._relayout_tool_palettes)
+
+    def _relayout_tool_palettes(self):
+        if self.BLACS is None:
+            return
+        for tab_name, tab in self.BLACS.get('tablist', {}).items():
+            try:
+                if tab._ui is None:
+                    continue
+                for palette in tab._ui.findChildren(ToolPalette):
+                    palette._layout_widgets(force_relayout=True)
+            except Exception:
+                logger.exception('Could not lay out the widgets of tab %s', tab_name)
 
     @staticmethod
     def _make_block(size):
