@@ -277,14 +277,11 @@ class Setting(object):
         self.data.setdefault('default_size', 0)
         self.data.setdefault('tab_sizes', {})
         if self.data.get('units') != 'px':
-            # Sizes saved by lab BLACS before the upstream sync are in points;
-            # convert them at the standard 96 pixels per inch
-            def to_px(size):
-                return round(int(size) * 96 / 72) if int(size) > 0 else 0
-            self.data['default_size'] = to_px(self.data['default_size'])
-            self.data['tab_sizes'] = {
-                tab: to_px(size) for tab, size in self.data['tab_sizes'].items()
-            }
+            # Sizes saved by lab BLACS before the upstream sync are in points.
+            # They are not carried over: every tab starts again from the
+            # application default (12px) and is set anew on this page.
+            self.data['default_size'] = 0
+            self.data['tab_sizes'] = {}
             self.data['units'] = 'px'
         self._previewed = False
         self._saved = False
