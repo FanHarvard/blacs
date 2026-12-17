@@ -1076,11 +1076,7 @@ class Tab(object):
             # The parent of the tab is the stack of a tab widget, unless the
             # tab is in a dock of the DockManager
             self.notebook = self._ui.parentWidget().parentWidget()
-            self.notebook.removeTab(self.notebook.indexOf(self._ui))
-        else:
-            # __init__ created a temporary dock. Dispose of it before moving
-            # the new UI into the original dock, retaining its layout.
-            self.notebook.removeTab(self.notebook.indexOf(self._ui), delete=True)
+        self.notebook.removeTab(self.notebook.indexOf(self._ui))
         self.notebook.insertTab(currentpage,self._ui,self.device_name)
         self.notebook.setCurrentWidget(self._ui)
         self._applied_tab_icon_and_colour = None
