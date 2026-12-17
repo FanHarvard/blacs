@@ -14,6 +14,7 @@ import logging
 import os
 
 from qtutils import UiLoader
+from qtutils.qt.QtWidgets import QDockWidget
 
 from blacs.plugins import PLUGINS_DIR
 
@@ -137,7 +138,13 @@ class Plugin(object):
             self.BLACS['ui'].centralwidget.show()
             stylesheet_settings = self.BLACS['settings'].get_value(Setting,"stylesheet")
             self.BLACS['ui'].centralwidget.setStyleSheet(self.unmodified_stylesheet + stylesheet_settings)
-        
+            # Device tabs are QDockWidgets of the main window (DockManager), not
+            # children of the central widget, so its stylesheet does not reach
+            # them: without this the digital output buttons are unthemed (white,
+            # pale blue when on). The docks persist across tab restarts.
+            for dock in self.BLACS['ui'].findChildren(QDockWidget):
+                dock.setStyleSheet(stylesheet_settings)
+
     def set_menu_instance(self,menu):
         self.menu = menu
                 

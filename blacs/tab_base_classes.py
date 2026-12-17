@@ -730,7 +730,11 @@ class Tab(object):
         # Let's remove it from there, and place it the poition it used to be!
         if not getattr(self.notebook, 'is_dock_manager', False):
             self.notebook = self._ui.parentWidget().parentWidget()
-        self.notebook.removeTab(self.notebook.indexOf(self._ui))
+            self.notebook.removeTab(self.notebook.indexOf(self._ui))
+        else:
+            # __init__ created a temporary dock. Dispose of it before moving
+            # the new UI into the original dock, retaining its layout.
+            self.notebook.removeTab(self.notebook.indexOf(self._ui), delete=True)
         self.notebook.insertTab(currentpage,self._ui,self.device_name)
         self.notebook.setCurrentWidget(self._ui)
             

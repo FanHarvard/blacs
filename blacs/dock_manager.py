@@ -221,18 +221,35 @@ class DockManager(object):
     def tabBar(self):
         return self._tab_bar
         
-    def removeTab(self, dock):
+    def removeTab(self, dock, delete=False):
         if dock is None:
             return
         widget = dock.widget()
         if widget in self.docks:
             del self.docks[widget]
-        # Remove the widget from the dock, but do not delete the dock
+        # Keep the original dock during restart so its layout can be reused.
         dock.setWidget(None)
+        if delete:
+            # A temporary dock created by the restarted tab has no layout to
+            # preserve. Detach its widget before deleting the container.
+            if widget is not None:
+                widget.setParent(None)
+            # Qt can retain removed docks as restoreState placeholders. Do
+            # not save a second placeholder with the real device's name.
+            dock.setObjectName('')
+            self.main_window.removeDockWidget(dock)
+            dock.hide()
+            dock.setParent(None)
+            dock.deleteLater()
         
     def insertTab(self, dock, widget, title):
         if dock is None:
             return
+        # The restart placeholder may already have been deleted by the caller.
+        # Remove its mapping without dereferencing the old Qt widget.
+        for old_widget, old_dock in list(self.docks.items()):
+            if old_dock is dock:
+                del self.docks[old_widget]
         dock.setWidget(widget)
         dock.setWindowTitle(title)
         self.docks[widget] = dock
